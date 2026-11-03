@@ -16,7 +16,10 @@ import {
 import { CardGeneratorModal } from '../components/CardGeneratorModal';
 import { MediaUploadZone, UploadResult } from '../components/MediaUploadZone';
 import { GraduationStudio } from '../components/GraduationStudio';
-import { normalizeArabicName } from '../services/studentManagement';
+import {
+  normalizeArabicName,
+  getInstallmentsBreakdownForStudent,
+} from '../services/studentManagement';
 import {
   AppNotification,
   subscribeToNotifications,
@@ -74,6 +77,10 @@ export const GraduateDashboard: React.FC = () => {
     submitStudentPaymentRequest,
     savedDesigns,
     updateMyProfileSettings,
+    telegramSubscriptions,
+    createTelegramLinkCodeForUser,
+    linkTelegramAccountWithChatId,
+    changeTelegramSubscriptionStatus,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<
@@ -157,6 +164,16 @@ export const GraduateDashboard: React.FC = () => {
 
   const currentUid = firebaseUser?.uid || currentUser?.id || '';
 
+  // Telegram Bot Linking State
+  const [myLinkCode, setMyLinkCode] = useState<string | null>(null);
+  const [tgChatIdInput, setTgChatIdInput] = useState('');
+  const [tgUsernameInput, setTgUsernameInput] = useState('');
+  const [isLinkingTg, setIsLinkingTg] = useState(false);
+  const [tgFeedback, setTgFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
   useEffect(() => {
     if (currentUser?.fullName) {
       setDisplayNameInput(currentUser.fullName);
@@ -200,6 +217,15 @@ export const GraduateDashboard: React.FC = () => {
           s.id === currentUser.linkedScrubStudentId)
     );
   }, [scrubStudents, currentUser, currentUid]);
+
+  const myTelegramSub = useMemo(() => {
+    if (!currentUid && !myLinkedScrubStudent) return undefined;
+    return telegramSubscriptions.find(
+      (sub) =>
+        (currentUid && sub.userId === currentUid) ||
+        (myLinkedScrubStudent && sub.studentId === myLinkedScrubStudent.id)
+    );
+  }, [telegramSubscriptions, currentUid, myLinkedScrubStudent]);
 
   // Find user's financial link requests
   const myLinkRequests = useMemo(() => {
@@ -851,6 +877,229 @@ export const GraduateDashboard: React.FC = () => {
                   ? 'مبارك! لقد أكملت تسديد كامل مبلغ حفلة السكراب بنجاح.'
                   : `تم توثيق ${formatIQD(verifiedScrubPaidIQD)} من أصل ${formatIQD(approvedScrubFeeIQD)}. المتبقي لتسديد كامل الرسوم: ${formatIQD(remainingScrubBalanceIQD)}.`}
               </p>
+            </div>
+
+            {/* MODULE 2 & 11: 4 Independent Installments Breakdown for Linked Student */}
+            {myLinkedScrubStudent && (() => {
+              const scrubBd = getInstallmentsBreakdownForStudent(
+                myLinkedScrubStudent.id,
+                studentPayments,
+                'scrub_night'
+              );
+              return (
+                <div className="p-4 rounded-2xl bg-[#0A0D12]/90 border border-[#35D6C5]/25 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-[#35D6C5]">
+                      تفصيل الدفعات الأربع المستقلة (حفلة السكراب)
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      كل دفعة موثقة برقم وصل وتاريخ مستقل
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {scrubBd.slots.map((slot) => (
+                      <div
+                        key={slot.installmentNumber}
+                        className={`p-3 rounded-xl border text-xs ${
+                          slot.isPaid
+                            ? 'bg-emerald-950/20 border-emerald-500/35'
+                            : 'bg-[#101827]/70 border-white/10'
+                        }`}
+                      >
+                        <span className="text-[10px] text-slate-400 font-bold block">
+                          {slot.labelArabic}
+                        </span>
+                        <div className="font-mono font-black text-sm text-white mt-0.5">
+                          {slot.isPaid ? formatIQD(slot.amountIQD) : '0 د.ع'}
+                        </div>
+                        <span className="text-[10px] text-slate-400 block mt-0.5 font-mono">
+                          {slot.isPaid && slot.payment
+                            ? `${slot.date} • ${slot.payment.receiptNumber}`
+                            : 'غير مسجلة'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* MODULE 3: Telegram Bot Account Linking & Notifications Card */}
+          <div className="rounded-3xl bg-[#101827] border border-cyan-500/35 p-6 space-y-4 shadow-xl">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-3">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-cyan-300 mb-1">
+                  <Bell className="w-4 h-4" />
+                  <span>نظام إشعارات بوت Telegram الفوري (Real Bot API)</span>
+                </div>
+                <h3 className="text-base sm:text-lg font-black text-white">
+                  ربط حسابك ببوت Telegram لاستلام الإشعارات المالية والإعلانات
+                </h3>
+              </div>
+              {myTelegramSub && (
+                <span
+                  className={`px-3 py-1 rounded-xl text-xs font-black border ${
+                    myTelegramSub.status === 'active'
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                  }`}
+                >
+                  {myTelegramSub.status === 'active'
+                    ? `مرتبط ومفعّل (Chat ID: ${myTelegramSub.chatId})`
+                    : 'الإشعارات متوقفة مؤقتاً'}
+                </span>
+              )}
+            </div>
+
+            {tgFeedback && (
+              <div
+                className={`p-3.5 rounded-xl border text-xs font-bold ${
+                  tgFeedback.type === 'success'
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                    : 'bg-red-500/15 border-red-500/40 text-red-200'
+                }`}
+              >
+                {tgFeedback.text}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+              <div className="p-4 rounded-2xl bg-[#0A0D12] border border-white/10 space-y-3">
+                <h4 className="font-black text-cyan-300">
+                  الخطوة 1: توليد رمز الربط المؤقت (آمن وخاص بحسابك)
+                </h4>
+                <p className="text-slate-400 leading-relaxed">
+                  اضغط لتوليد رمز ربط فريد خاص بحسابك لإرساله إلى بوت الدفعة في تيليجرام مع الأمر{' '}
+                  <code className="text-white font-mono">/start</code>.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setIsLinkingTg(true);
+                      setTgFeedback(null);
+                      try {
+                        const res = await createTelegramLinkCodeForUser({
+                          userId: currentUid,
+                          userName: currentUser.fullName,
+                          userRole: isAdmin
+                            ? 'admin'
+                            : isModerator
+                            ? 'supervisor'
+                            : 'student',
+                          studentId: myLinkedScrubStudent?.id,
+                          studentNumber: myLinkedScrubStudent?.studentNumber,
+                        });
+                        setMyLinkCode(res.code);
+                        setTgFeedback({
+                          type: 'success',
+                          text: `تم توليد رمز الربط المؤقت بنجاح (${res.code})، صالح لمدة 24 ساعة.`,
+                        });
+                      } finally {
+                        setIsLinkingTg(false);
+                      }
+                    }}
+                    disabled={isLinkingTg}
+                    className="px-4 py-2 rounded-xl bg-cyan-400 text-[#0A0D12] font-black cursor-pointer"
+                  >
+                    توليد رمز الربط المؤقت
+                  </button>
+                  {myLinkCode && (
+                    <span className="px-3.5 py-2 rounded-xl bg-cyan-500/15 border border-cyan-500/40 text-cyan-200 font-mono font-black text-sm">
+                      {myLinkCode}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#0A0D12] border border-white/10 space-y-3">
+                <h4 className="font-black text-[#D7B875]">
+                  الخطوة 2: تفعيل الربط برقم محادثتك (Telegram Chat ID)
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={tgChatIdInput}
+                    onChange={(e) => setTgChatIdInput(e.target.value)}
+                    placeholder="أدخل Chat ID (مثال: 123456789)"
+                    className="px-3 py-2 rounded-xl bg-[#101827] border border-white/15 text-white font-mono"
+                    dir="ltr"
+                  />
+                  <input
+                    type="text"
+                    value={tgUsernameInput}
+                    onChange={(e) => setTgUsernameInput(e.target.value)}
+                    placeholder="@username (اختياري)"
+                    className="px-3 py-2 rounded-xl bg-[#101827] border border-white/15 text-white font-mono"
+                    dir="ltr"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isLinkingTg}
+                    onClick={async () => {
+                      if (!tgChatIdInput.trim()) {
+                        setTgFeedback({
+                          type: 'error',
+                          text: 'يرجى إدخال رقم محادثة تيليجرام (Chat ID).',
+                        });
+                        return;
+                      }
+                      setIsLinkingTg(true);
+                      setTgFeedback(null);
+                      try {
+                        const res = await linkTelegramAccountWithChatId({
+                          chatId: tgChatIdInput.trim(),
+                          telegramUsername: tgUsernameInput.trim(),
+                          userId: currentUid,
+                          userName: currentUser.fullName,
+                          userRole: isAdmin
+                            ? 'admin'
+                            : isModerator
+                            ? 'supervisor'
+                            : 'student',
+                          studentId: myLinkedScrubStudent?.id,
+                          studentNumber: myLinkedScrubStudent?.studentNumber,
+                          linkCodeUsed: myLinkCode || undefined,
+                        });
+                        setTgFeedback({
+                          type: res.success ? 'success' : 'error',
+                          text: res.message,
+                        });
+                      } finally {
+                        setIsLinkingTg(false);
+                      }
+                    }}
+                    className="px-4 py-2 rounded-xl bg-[#35D6C5] text-[#0A0D12] font-black cursor-pointer"
+                  >
+                    ربط وتفعيل الإشعارات
+                  </button>
+                  {myTelegramSub && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const next =
+                          myTelegramSub.status === 'active' ? 'unsubscribed' : 'active';
+                        await changeTelegramSubscriptionStatus(myTelegramSub.id, next);
+                        setTgFeedback({
+                          type: 'success',
+                          text:
+                            next === 'active'
+                              ? 'تم إعادة تفعيل إشعارات Telegram بنجاح.'
+                              : 'تم إيقاف إشعارات Telegram مؤقتاً.',
+                        });
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold cursor-pointer"
+                    >
+                      {myTelegramSub.status === 'active'
+                        ? 'إيقاف الإشعارات مؤقتاً'
+                        : 'إعادة تفعيل الإشعارات'}
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
 

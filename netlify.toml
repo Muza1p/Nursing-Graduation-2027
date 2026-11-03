@@ -1,6 +1,7 @@
 [build]
   command = "npm run build"
   publish = "dist"
+  functions = "netlify/functions"
 
 [[headers]]
   for = "/*"
@@ -18,7 +19,18 @@
     Cache-Control = "no-cache, no-store, must-revalidate"
 
 [[redirects]]
+  from = "/api/telegram/*"
+  to = "/.netlify/functions/telegram-webhook/:splat"
+  status = 200
+
+[[redirects]]
+  from = "/api/ai-center/*"
+  to = "/.netlify/functions/ai-center/:splat"
+  status = 200
+
+[[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200
+
 

@@ -1,22 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import {
-  StethoscopeSymbol,
-  SyringeSymbol,
-  CannulaSymbol,
-  MedicalNeedleSymbol,
-  IvDripSymbol,
-  NurseCapSymbol,
-  GraduationCapSymbol,
-  DiplomaSymbol,
-  NursingScrubsSymbol,
-  MedicalCrossSymbol,
-} from './AnimatedMedicalBackground';
-import {
   Clock,
   Sparkles,
   Calendar,
   MapPin,
+  Hourglass,
 } from 'lucide-react';
 
 // Fixed Event Configuration Source of Truth:
@@ -34,10 +23,6 @@ interface CountdownState {
   isCompleted: boolean;
 }
 
-/**
- * Parses a date and time string strictly in Iraq local time (UTC+03:00),
- * falling back to 2026-12-12T09:00:00+03:00 if missing or invalid.
- */
 function parseIraqTargetTimestamp(dateInput?: string, timeInput?: string): number {
   const rawDate = (dateInput || FIXED_EVENT_DATE).trim();
   const rawTime = (timeInput || FIXED_EVENT_TIME).trim();
@@ -79,7 +64,6 @@ function parseIraqTargetTimestamp(dateInput?: string, timeInput?: string): numbe
   const min = String(minutes).padStart(2, '0');
   const ss = String(seconds).padStart(2, '0');
 
-  // Iraq local time is permanently UTC+03:00 (no DST)
   const iraqIso = `${yyyy}-${mm}-${dd}T${hh}:${min}:${ss}+03:00`;
   const parsedMs = new Date(iraqIso).getTime();
 
@@ -89,10 +73,6 @@ function parseIraqTargetTimestamp(dateInput?: string, timeInput?: string): numbe
   return parsedMs;
 }
 
-/**
- * Calculates remaining days, hours, minutes, and seconds from targetMs - Date.now().
- * Prevents any negative values.
- */
 function calculateRemainingTime(targetMs: number): CountdownState {
   const nowMs = Date.now();
   const difference = targetMs - nowMs;
@@ -145,43 +125,27 @@ export const CountdownTimer: React.FC<{ compact?: boolean }> = ({ compact = fals
     };
   }, [targetTimestamp]);
 
-  // Arabic unit labels with individual medical-graduation motif icons
+  // 4 Columns ordered in RTL: الأيام | الساعات | الدقائق | الثواني
   const timeUnits = [
     {
       label: 'الأيام',
       value: timeLeft.days,
-      color: '#35D6C5',
-      border: 'border-[#35D6C5]/45',
-      glow: 'shadow-[0_0_22px_-6px_rgba(53,214,197,0.4)]',
-      Motif: GraduationCapSymbol,
-      motifLabel: 'قبعة التخرج',
+      Icon: Calendar,
     },
     {
       label: 'الساعات',
       value: timeLeft.hours,
-      color: '#5CE1E6',
-      border: 'border-[#5CE1E6]/45',
-      glow: 'shadow-[0_0_22px_-6px_rgba(92,225,230,0.4)]',
-      Motif: NursingScrubsSymbol,
-      motifLabel: 'السكراب الطبي',
+      Icon: Hourglass,
     },
     {
       label: 'الدقائق',
       value: timeLeft.minutes,
-      color: '#A6F0DF',
-      border: 'border-[#A6F0DF]/45',
-      glow: 'shadow-[0_0_22px_-6px_rgba(166,240,223,0.35)]',
-      Motif: DiplomaSymbol,
-      motifLabel: 'شهادة التخرج',
+      Icon: Clock,
     },
     {
       label: 'الثواني',
       value: timeLeft.seconds,
-      color: '#35D6C5',
-      border: 'border-[#35D6C5]/55',
-      glow: 'shadow-[0_0_24px_-5px_rgba(53,214,197,0.5)]',
-      Motif: NurseCapSymbol,
-      motifLabel: 'قبعة التمريض',
+      Icon: Calendar,
     },
   ];
 
@@ -189,7 +153,7 @@ export const CountdownTimer: React.FC<{ compact?: boolean }> = ({ compact = fals
   if (compact) {
     if (timeLeft.isCompleted) {
       return (
-        <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#142638] border border-[#35D6C5]/40 text-sm font-black text-[#35D6C5]">
+        <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#091326] border border-[#D4AF37]/50 text-sm font-black text-[#E5C365]">
           <Sparkles className="w-4 h-4" />
           <span>بدأ الحفل</span>
         </div>
@@ -197,284 +161,142 @@ export const CountdownTimer: React.FC<{ compact?: boolean }> = ({ compact = fals
     }
 
     return (
-      <div className="flex items-center justify-center gap-2 text-center">
+      <div className="flex items-center justify-center gap-2 text-center" dir="rtl">
         {timeUnits.map((unit, idx) => (
           <div
             key={idx}
-            className="flex flex-col items-center bg-[#142638]/90 border border-[#35D6C5]/30 rounded-xl px-3 py-1.5 min-w-[60px]"
+            className="flex flex-col items-center bg-[#091326]/95 border border-[#D4AF37]/40 rounded-xl px-3 py-1.5 min-w-[62px] shadow-md"
           >
-            <span
-              className="text-base font-black font-mono leading-none"
-              style={{ color: unit.color }}
-            >
+            <span className="text-base font-black font-mono leading-none text-[#E5C365]">
               {String(unit.value).padStart(2, '0')}
             </span>
-            <span className="text-[10px] text-[#E8EEF2] font-bold mt-1">{unit.label}</span>
+            <span className="text-[10px] text-white font-bold mt-1">{unit.label}</span>
           </div>
         ))}
       </div>
     );
   }
 
-  const displayTitle = (
-    eventConfig?.countdownTitle ||
-    'العد التنازلي لحفلة السكراب — معهد التمريض (دفعة 2027)'
-  ).replace(/دفعة 2026/g, 'دفعة 2027');
+  const venueName = eventConfig?.scrubVenue || 'مسرح تفاحة المصور — بغداد';
+  const photographerName = eventConfig?.scrubPhotographer
+    ? ` • المصور ${eventConfig.scrubPhotographer}`
+    : '';
 
-  const displayLocation =
-    eventConfig?.countdownLocation ||
-    `${eventConfig?.scrubVenue || 'مسرح تفاحة المصور'} — المصور ${eventConfig?.scrubPhotographer || 'باقر حسن'}`;
-
-  // Target reached -> Display "بدأ الحفل" inside the medical frame
+  // Target reached -> Display "بدأ الحفل" inside the luxury frame
   if (timeLeft.isCompleted) {
     return (
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-b from-[#0E1A2B]/95 via-[#13263B]/95 to-[#0A121E]/95 border-2 border-[#35D6C5]/50 p-6 sm:p-8 text-center shadow-[0_0_45px_-10px_rgba(53,214,197,0.4)]">
-        <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-[#35D6C5]/20 border border-[#35D6C5]/40 text-[#35D6C5] mb-3">
-          <Sparkles className="w-7 h-7" />
-        </div>
-        <h2 className="text-2xl sm:text-4xl font-black text-white mb-2">
-          بدأ الحفل
-        </h2>
-        <p className="text-xs sm:text-base text-[#A6F0DF] font-bold max-w-xl mx-auto">
-          مبارك لخريجي معهد التمريض (دفعة 2027) — نتمنى لكم يوماً خالداً يليق برسالة التمريض الإنسانية.
-        </p>
-        <div className="mt-5 grid grid-cols-4 gap-2 sm:gap-3 max-w-md mx-auto">
-          {timeUnits.map((unit, idx) => (
-            <div
-              key={idx}
-              className="flex flex-col items-center justify-center p-3 rounded-2xl bg-[#0A121E]/90 border border-[#35D6C5]/40"
-            >
-              <span className="text-2xl sm:text-3xl font-black font-mono text-[#35D6C5]">00</span>
-              <span className="text-[11px] font-bold text-[#E8EEF2] mt-1">{unit.label}</span>
-            </div>
-          ))}
+      <div className="relative mx-auto max-w-2xl pt-5 pb-4" dir="rtl">
+        <div className="relative overflow-hidden rounded-[26px] bg-gradient-to-b from-[#08152C] via-[#061022] to-[#040A16] border-[1.5px] border-[#D4AF37]/70 p-6 sm:p-8 text-center shadow-[0_18px_50px_rgba(0,0,0,0.85),0_0_35px_rgba(212,175,55,0.28)]">
+          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-[#D4AF37]/15 border border-[#D4AF37]/50 text-[#E5C365] mb-3">
+            <Sparkles className="w-7 h-7" />
+          </div>
+          <h2 className="text-2xl sm:text-4xl font-black text-[#E5C365] mb-2">
+            بدأ الحفل
+          </h2>
+          <p className="text-xs sm:text-base text-white/90 font-bold max-w-xl mx-auto">
+            مبارك لخريجي معهد التمريض (دفعة 2027) — نتمنى لكم يوماً خالداً يليق برسالة التمريض الإنسانية.
+          </p>
         </div>
       </div>
     );
   }
 
-  // Full Decorated Medical & Graduation Framed Countdown
+  // Luxury Ornate Royal Navy & Metallic Champagne Gold Countdown Frame (Matching Reference Image)
   return (
-    <div className="relative rounded-3xl p-[2px] bg-gradient-to-r from-[#35D6C5]/70 via-[#5CE1E6]/50 to-[#35D6C5]/70 shadow-[0_0_48px_-8px_rgba(53,214,197,0.38)] transition-all">
-      {/* Main Inner Framed Container */}
-      <div className="relative overflow-hidden rounded-[22px] bg-gradient-to-b from-[#0D1828]/96 via-[#122438]/95 to-[#0A111C]/98 px-3.5 py-5 sm:px-7 sm:py-7">
-        {/* Background Ambient Medical Glows */}
-        <div className="pointer-events-none absolute -top-16 right-1/4 w-64 h-36 bg-[#35D6C5]/15 rounded-full blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-16 left-1/4 w-64 h-36 bg-[#5CE1E6]/12 rounded-full blur-3xl" />
-
-        {/* ================================================================= */}
-        {/* TOP MEDICAL & GRADUATION ORNAMENTAL FRAME BORDER                  */}
-        {/* ================================================================= */}
-        <div
-          className="relative z-10 flex items-center justify-between gap-1.5 sm:gap-3 pb-3.5 mb-4 border-b border-[#35D6C5]/25 select-none pointer-events-none"
-          aria-hidden="true"
-        >
-          {/* Right Corner Cluster (RTL Start): Stethoscope + Cannula + Nurse Cap */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5 text-[#35D6C5]">
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-[#35D6C5]/12 border border-[#35D6C5]/35 flex items-center justify-center shadow-sm">
-              <StethoscopeSymbol className="w-4 h-4 sm:w-5 sm:h-5 text-[#35D6C5]" />
-            </div>
-            <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-[#5CE1E6]/10 border border-[#5CE1E6]/30 flex items-center justify-center">
-              <CannulaSymbol className="w-4 h-4 text-[#5CE1E6]" />
-            </div>
-            <div className="hidden xs:flex w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-[#A6F0DF]/10 border border-[#A6F0DF]/30 items-center justify-center">
-              <NurseCapSymbol className="w-4 h-4 text-[#A6F0DF]" />
-            </div>
-          </div>
-
-          {/* Center Top Animated ECG Heartbeat Line + Crown Emblem */}
-          <div className="flex-1 flex items-center justify-center gap-2 min-w-0">
-            <svg viewBox="0 0 180 28" fill="none" className="hidden sm:block w-28 md:w-40 h-5 text-[#35D6C5]">
-              <path
-                d="M0 14 H55 L63 7 L71 23 L80 4 L89 24 L96 11 L103 14 H180"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="med-ecg-sweep"
-              />
-            </svg>
-
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#13293D] border border-[#35D6C5]/45 shadow-[0_0_15px_rgba(53,214,197,0.25)] shrink-0">
-              <GraduationCapSymbol className="w-4 h-4 sm:w-5 sm:h-5 text-[#35D6C5]" />
-              <span className="text-[10px] sm:text-xs font-black tracking-wide text-white">
-                إطار التخرج التمريضي • دفعة 2027
-              </span>
-              <NursingScrubsSymbol className="w-4 h-4 sm:w-5 sm:h-5 text-[#5CE1E6]" />
-            </div>
-
-            <svg viewBox="0 0 180 28" fill="none" className="hidden sm:block w-28 md:w-40 h-5 text-[#5CE1E6]">
-              <path
-                d="M0 14 H77 L84 11 L91 24 L100 4 L109 23 L117 7 L125 14 H180"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="med-ecg-sweep"
-              />
-            </svg>
-          </div>
-
-          {/* Left Corner Cluster (RTL End): Diploma + Syringe + IV Drip */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5 text-[#5CE1E6]">
-            <div className="hidden xs:flex w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-[#A6F0DF]/10 border border-[#A6F0DF]/30 items-center justify-center">
-              <DiplomaSymbol className="w-4 h-4 text-[#A6F0DF]" />
-            </div>
-            <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-[#5CE1E6]/10 border border-[#5CE1E6]/30 flex items-center justify-center">
-              <SyringeSymbol className="w-4 h-4 text-[#5CE1E6]" />
-            </div>
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-[#35D6C5]/12 border border-[#35D6C5]/35 flex items-center justify-center shadow-sm">
-              <IvDripSymbol className="w-4 h-4 sm:w-5 sm:h-5 text-[#35D6C5]" />
-            </div>
-          </div>
+    <div className="relative mx-auto max-w-2xl pt-5 pb-5 select-none" dir="rtl">
+      {/* Top Floating Metallic Champagne Gold Ribbon Banner */}
+      <div className="relative z-20 flex justify-center -mb-5">
+        <div className="relative px-6 sm:px-10 py-2 sm:py-2.5 rounded-2xl bg-gradient-to-b from-[#F4DF96] via-[#D8B454] to-[#B68928] border border-[#FFF3C4]/80 shadow-[0_8px_24px_rgba(0,0,0,0.65),0_0_22px_rgba(212,175,55,0.45)]">
+          {/* Decorative Side Diamonds on the Gold Ribbon */}
+          <span
+            aria-hidden="true"
+            className="hidden xs:block absolute -right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 rotate-45 bg-[#D4AF37] border border-[#FFF3C4]/70"
+          />
+          <span
+            aria-hidden="true"
+            className="hidden xs:block absolute -left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 rotate-45 bg-[#D4AF37] border border-[#FFF3C4]/70"
+          />
+          <h2 className="text-sm sm:text-lg font-black text-[#061020] tracking-tight text-center drop-shadow-[0_1px_0_rgba(255,255,255,0.4)]">
+            العد التنازلي لفعالية حفلة السكراب
+          </h2>
         </div>
+      </div>
 
-        {/* Left & Right Vertical Medical Frame Accents (Desktop/Tablet) */}
-        <div
-          className="hidden xl:flex flex-col justify-between items-center absolute inset-y-16 right-2.5 w-6 py-4 text-[#35D6C5]/40 pointer-events-none select-none"
-          aria-hidden="true"
-        >
-          <MedicalNeedleSymbol className="w-4 h-4" />
-          <div className="w-[1px] h-12 bg-gradient-to-b from-[#35D6C5]/40 via-[#5CE1E6]/20 to-transparent" />
-          <MedicalCrossSymbol className="w-4 h-4" />
-        </div>
-        <div
-          className="hidden xl:flex flex-col justify-between items-center absolute inset-y-16 left-2.5 w-6 py-4 text-[#5CE1E6]/40 pointer-events-none select-none"
-          aria-hidden="true"
-        >
-          <MedicalCrossSymbol className="w-4 h-4" />
-          <div className="w-[1px] h-12 bg-gradient-to-b from-[#5CE1E6]/40 via-[#35D6C5]/20 to-transparent" />
-          <MedicalNeedleSymbol className="w-4 h-4" />
-        </div>
+      {/* Main Ornate Midnight Navy & Metallic Gold Box */}
+      <div className="relative z-10 rounded-[26px] p-[2px] bg-gradient-to-b from-[#F0D78C] via-[#C99E36] to-[#E5C365] shadow-[0_20px_55px_rgba(0,0,0,0.88),0_0_38px_rgba(212,175,55,0.26)]">
+        <div className="relative rounded-[24px] bg-gradient-to-b from-[#0A1831]/98 via-[#071224]/98 to-[#050C1A]/99 px-3 sm:px-8 pt-8 sm:pt-10 pb-8 sm:pb-9 overflow-hidden">
+          {/* Inner Subtle Gold Hairline Frame */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-2 rounded-[18px] border border-[#D4AF37]/25"
+          />
 
-        {/* ================================================================= */}
-        {/* MAIN COUNTDOWN CONTENT & 4 DECORATED NUMBER CONTAINERS            */}
-        {/* ================================================================= */}
-        <div className="relative z-10 flex flex-col lg:flex-row items-center justify-between gap-5 sm:gap-6 text-center lg:text-right xl:px-4">
-          {/* Right Side: Event Title, Date & Location */}
-          <div className="space-y-2.5 flex-1 w-full">
-            <h2 className="text-base sm:text-2xl font-black text-white tracking-tight leading-snug">
-              {displayTitle}
-            </h2>
+          {/* Ambient Golden Corner Glows */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-12 right-1/4 w-48 h-24 bg-[#D4AF37]/15 rounded-full blur-2xl"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-12 left-1/4 w-48 h-24 bg-[#2BC0B4]/10 rounded-full blur-2xl"
+          />
 
-            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center justify-center lg:justify-start gap-2 sm:gap-x-4 sm:gap-y-2 text-[11px] sm:text-xs text-[#E8EEF2] pt-0.5">
-              <span className="inline-flex items-center justify-center sm:justify-start gap-1.5 font-bold bg-[#0A121E]/80 px-3 py-1.5 rounded-xl border border-[#35D6C5]/25">
-                <Calendar className="w-3.5 h-3.5 text-[#35D6C5] shrink-0" />
-                <span className="truncate">
-                  التاريخ:{' '}
-                  <strong className="font-mono text-[#A6F0DF]">
-                    {eventConfig?.scrubPartyDateDisplay || '12/12/2026'}
-                  </strong>
-                </span>
-              </span>
-
-              <span className="inline-flex items-center justify-center sm:justify-start gap-1.5 font-bold bg-[#0A121E]/80 px-3 py-1.5 rounded-xl border border-[#5CE1E6]/25">
-                <Clock className="w-3.5 h-3.5 text-[#5CE1E6] shrink-0" />
-                <span className="truncate">
-                  التوقيت:{' '}
-                  <strong className="text-[#5CE1E6]">09:00 صباحاً</strong>
-                </span>
-              </span>
-
-              {displayLocation && (
-                <span className="col-span-2 sm:col-span-1 inline-flex items-center justify-center sm:justify-start gap-1.5 font-bold bg-[#0A121E]/80 px-3 py-1.5 rounded-xl border border-white/10">
-                  <MapPin className="w-3.5 h-3.5 text-[#35D6C5] shrink-0" />
-                  <span className="truncate">{displayLocation}</span>
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Left Side: 4 Decorated Countdown Number Cards (الأيام | الساعات | الدقائق | الثواني) */}
-          <div className="w-full lg:w-auto flex flex-col items-center lg:items-end">
-            <div
-              className="grid grid-cols-4 gap-2 sm:gap-3.5 w-full sm:w-auto"
-              data-testid="graduation-countdown-grid"
-            >
-              {timeUnits.map((unit, index) => {
-                const MotifIcon = unit.Motif;
-                return (
-                  <div
-                    key={index}
-                    className={`group relative flex flex-col items-center justify-between pt-3 pb-2.5 px-2 sm:px-4 sm:py-3.5 rounded-2xl bg-gradient-to-b from-[#152C44]/95 via-[#0F2032]/95 to-[#09131F]/95 border ${unit.border} ${unit.glow} min-w-0 sm:min-w-[96px] overflow-hidden transition-transform duration-300 hover:-translate-y-0.5`}
+          {/* 4 Countdown Columns (الأيام | الساعات | الدقائق | الثواني) */}
+          <div
+            className="relative z-10 grid grid-cols-4 divide-x divide-x-reverse divide-[#D4AF37]/20 text-center"
+            data-testid="graduation-countdown-grid"
+          >
+            {timeUnits.map((unit, index) => {
+              const IconComp = unit.Icon;
+              return (
+                <div
+                  key={index}
+                  className="flex flex-col items-center justify-center px-1.5 sm:px-4 py-1"
+                >
+                  {/* Large Metallic Champagne Gold Number */}
+                  <span
+                    data-testid={`countdown-value-${index}`}
+                    className="text-3xl sm:text-5xl md:text-6xl font-black font-serif tracking-tight leading-none luxury-gold-text drop-shadow-[0_4px_14px_rgba(212,175,55,0.32)]"
                   >
-                    {/* Top Corner Subtle Medical/Graduation Cap/Scrub Motif Badge */}
-                    <div className="w-full flex items-center justify-between px-0.5 mb-1 opacity-80">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#35D6C5]" />
-                      <MotifIcon className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-[#5CE1E6]" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#5CE1E6]" />
-                    </div>
+                    {String(unit.value).padStart(2, '0')}
+                  </span>
 
-                    {/* Watermark Motif inside Number Container */}
-                    <div
-                      className="pointer-events-none absolute -bottom-2 -left-2 opacity-[0.07] text-[#35D6C5]"
-                      aria-hidden="true"
-                    >
-                      <MotifIcon className="w-12 h-12 sm:w-14 sm:h-14" />
-                    </div>
-
-                    {/* Large Clear Countdown Number */}
-                    <span
-                      data-testid={`countdown-value-${index}`}
-                      className="relative z-10 text-2xl sm:text-4xl font-black font-mono tracking-tight leading-none drop-shadow-[0_2px_10px_rgba(53,214,197,0.3)] transition-all duration-300"
-                      style={{ color: unit.color }}
-                    >
-                      {String(unit.value).padStart(2, '0')}
-                    </span>
-
-                    {/* Unit Label */}
-                    <span className="relative z-10 text-[11px] sm:text-xs text-white font-extrabold mt-1.5 tracking-wide">
-                      {unit.label}
-                    </span>
-
-                    {/* Bottom Glowing Turquoise Accent Strip */}
-                    <div className="w-8 sm:w-12 h-[2px] rounded-full bg-gradient-to-r from-transparent via-[#35D6C5] to-transparent mt-1.5 opacity-75" />
+                  {/* Golden Icon Underneath Number */}
+                  <div className="mt-2.5 sm:mt-3 mb-1.5 text-[#E5C365] opacity-90">
+                    <IconComp className="w-4 h-4 sm:w-5 sm:h-5 mx-auto stroke-[1.8]" />
                   </div>
-                );
-              })}
-            </div>
+
+                  {/* Arabic Label */}
+                  <span className="text-xs sm:text-base font-extrabold text-white tracking-wide">
+                    {unit.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Horizontal Gold Divider Line */}
+          <div className="relative z-10 my-4 sm:my-5 h-[1px] w-4/5 mx-auto bg-gradient-to-r from-transparent via-[#D4AF37]/45 to-transparent" />
+
+          {/* Venue Line Inside Frame */}
+          <div className="relative z-10 flex items-center justify-center gap-1.5 text-xs sm:text-base font-bold text-[#F4F8FC]">
+            <MapPin className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-[#E5C365] shrink-0" />
+            <span>
+              {venueName.includes('بغداد') ? venueName : `${venueName} — بغداد`}
+              <span className="text-[#E5C365]/90 text-[11px] sm:text-xs font-semibold">
+                {photographerName}
+              </span>
+            </span>
           </div>
         </div>
+      </div>
 
-        {/* ================================================================= */}
-        {/* BOTTOM MEDICAL & GRADUATION ORNAMENTAL FRAME BORDER               */}
-        {/* ================================================================= */}
-        <div
-          className="relative z-10 flex items-center justify-between gap-2 pt-3.5 mt-4 border-t border-[#35D6C5]/20 text-[#35D6C5]/75 select-none pointer-events-none"
-          aria-hidden="true"
-        >
-          {/* Right Bottom Corner: Syringe + Medical Needle + Scrubs */}
-          <div className="flex items-center gap-2">
-            <MedicalNeedleSymbol className="w-4 h-4 text-[#5CE1E6]" />
-            <NursingScrubsSymbol className="w-4 h-4 text-[#35D6C5]" />
-            <span className="hidden sm:inline text-[10px] font-bold text-[#A6F0DF]/80">
-              التمريض السريري • السكراب الطبي
-            </span>
-          </div>
-
-          {/* Center Continuous ECG Pulse Line */}
-          <div className="flex-1 max-w-xs sm:max-w-md mx-auto h-4 flex items-center">
-            <svg viewBox="0 0 400 24" fill="none" className="w-full h-full">
-              <path
-                d="M0 12 H120 L132 6 L142 20 L154 2 L166 22 L176 9 L186 12 H220 L232 6 L242 20 L254 3 L266 21 L276 9 L286 12 H400"
-                stroke="#35D6C5"
-                strokeOpacity="0.6"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="med-ecg-sweep"
-              />
-            </svg>
-          </div>
-
-          {/* Left Bottom Corner: Graduation Cap + Diploma + Stethoscope */}
-          <div className="flex items-center gap-2">
-            <span className="hidden sm:inline text-[10px] font-bold text-[#A6F0DF]/80">
-              شهادة التخرج • 2027
-            </span>
-            <DiplomaSymbol className="w-4 h-4 text-[#5CE1E6]" />
-            <GraduationCapSymbol className="w-4 h-4 text-[#35D6C5]" />
-          </div>
+      {/* Bottom Floating Time Pill Overlapping Frame Bottom Border */}
+      <div className="relative z-20 flex justify-center -mt-4">
+        <div className="inline-flex items-center gap-2 px-5 sm:px-7 py-1.5 sm:py-2 rounded-full bg-gradient-to-b from-[#0B1933] to-[#050C1A] border-[1.5px] border-[#D4AF37]/80 shadow-[0_8px_22px_rgba(0,0,0,0.85),0_0_16px_rgba(212,175,55,0.3)] text-xs sm:text-sm font-extrabold text-white">
+          <Clock className="w-4 h-4 text-[#E5C365]" />
+          <span>التوقيت 09:00 صباحاً</span>
+          <span className="text-[10px] text-[#E5C365] font-bold">• 12/12/2026</span>
         </div>
       </div>
     </div>

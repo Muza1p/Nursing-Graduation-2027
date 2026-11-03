@@ -1326,6 +1326,79 @@
         }
       },
       "required": ["totalCreations", "lastUpdatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Three-tier announcement record (general, students, supervisors) with optional Telegram dispatch",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "audienceType": {
+          "type": "string",
+          "enum": ["general", "students", "supervisors"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["published", "draft", "archived"]
+        },
+        "publishedBy": { "type": "string" },
+        "publishDate": { "type": "string" }
+      },
+      "required": ["id", "title", "status"]
+    },
+    "TelegramSubscription": {
+      "title": "TelegramSubscription",
+      "description": "Linked Telegram Bot subscriber account",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "studentId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "role": { "type": "string" },
+        "chatId": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["active", "unsubscribed", "blocked_by_user"]
+        },
+        "linkedAt": { "type": "string" }
+      },
+      "required": ["id", "chatId", "status", "linkedAt"]
+    },
+    "TelegramLinkCode": {
+      "title": "TelegramLinkCode",
+      "description": "Temporary verification code for linking a Telegram chatId to a platform user",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "role": { "type": "string" },
+        "used": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "expiresAt": { "type": "string" }
+      },
+      "required": ["code", "userId", "used", "createdAt", "expiresAt"]
+    },
+    "NotificationLog": {
+      "title": "NotificationLog",
+      "description": "Telegram Bot dispatch log with sent/failed counters and idempotency key",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "targetScope": { "type": "string" },
+        "totalTargets": { "type": "number" },
+        "sentCount": { "type": "number" },
+        "failedCount": { "type": "number" },
+        "sentBy": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "idempotencyKey", "title", "message", "createdAt"]
     }
   },
   "firestore": {
@@ -1424,6 +1497,22 @@
     "/ai_trend_stats/{docId}": {
       "schema": "AiTrendStats",
       "description": "Aggregate usage statistics for the AI Graduation Trends Studio"
+    },
+    "/announcements/{annId}": {
+      "schema": "Announcement",
+      "description": "Three-tier announcements (general, students, supervisors)"
+    },
+    "/telegram_subscriptions/{subId}": {
+      "schema": "TelegramSubscription",
+      "description": "Linked Telegram Bot accounts for instant notifications"
+    },
+    "/telegram_link_codes/{codeId}": {
+      "schema": "TelegramLinkCode",
+      "description": "Temporary verification codes for Telegram Bot linking"
+    },
+    "/notification_logs/{logId}": {
+      "schema": "NotificationLog",
+      "description": "Telegram Bot dispatch logs and delivery statistics"
     }
   }
 }

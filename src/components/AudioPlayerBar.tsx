@@ -37,7 +37,7 @@ import {
 } from '../services/musicLibrary';
 
 export const AudioPlayerBar: React.FC = () => {
-  const { isAdmin, isModerator, navigateTo } = useApp();
+  const { isAdmin, isModerator, navigateTo, currentPage } = useApp();
   const {
     songs,
     currentSong,
@@ -132,14 +132,21 @@ export const AudioPlayerBar: React.FC = () => {
     });
   }, [songs, selectedCategory, playlistSearch]);
 
+  // On Home page, Hero.tsx already renders the full luxury embedded music player card,
+  // so only show the floating bar on Home if the playlist drawer is open or a song is actively playing while scrolled
+  const hideCompactBarOnHome = currentPage === 'home' && !isPlaylistOpen && !isPlaying;
+  if (hideCompactBarOnHome && !playbackError && !downloadFeedback) {
+    return null;
+  }
+
   return (
-    <div className="fixed bottom-[4.2rem] sm:bottom-[4.8rem] inset-x-2.5 sm:inset-x-6 z-40 no-print pointer-events-none select-none">
+    <div className="fixed bottom-[4.7rem] sm:bottom-[5.3rem] inset-x-2.5 sm:inset-x-6 z-40 no-print pointer-events-none select-none">
       <div className="max-w-3xl mx-auto pointer-events-auto space-y-2">
         {/* Error / Toast Feedback Banner */}
         {(playbackError || downloadFeedback) && (
-          <div className="px-4 py-2.5 rounded-2xl bg-[#0A0D12]/95 border border-amber-400/40 text-xs text-amber-200 flex items-center justify-between gap-2 shadow-2xl backdrop-blur-xl animate-in fade-in duration-200">
+          <div className="px-4 py-2.5 rounded-2xl bg-[#050B16]/95 border border-[#D4AF37]/50 text-xs text-[#E5C365] flex items-center justify-between gap-2 shadow-2xl backdrop-blur-xl animate-in fade-in duration-200">
             <div className="flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+              <AlertCircle className="w-4 h-4 text-[#E5C365] shrink-0" />
               <span>{playbackError || downloadFeedback}</span>
             </div>
             <button
@@ -157,15 +164,15 @@ export const AudioPlayerBar: React.FC = () => {
 
         {/* Expandable Mini-Playlist Drawer (Opens smoothly right above the bar) */}
         {isPlaylistOpen && (
-          <div className="rounded-3xl bg-[#0B1320]/95 backdrop-blur-2xl border border-[#35D6C5]/40 shadow-[0_16px_50px_rgba(0,0,0,0.92)] overflow-hidden animate-in fade-in slide-in-from-bottom-3 duration-200 text-right">
+          <div className="rounded-3xl bg-[#071122]/98 backdrop-blur-2xl border-[1.5px] border-[#D4AF37]/60 shadow-[0_16px_50px_rgba(0,0,0,0.94)] overflow-hidden animate-in fade-in slide-in-from-bottom-3 duration-200 text-right">
             {/* Drawer Header */}
-            <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between bg-[#101B2C]/90">
+            <div className="px-4 py-3 border-b border-[#D4AF37]/25 flex items-center justify-between bg-[#0B1A34]/95">
               <div className="flex items-center gap-2">
-                <ListMusic className="w-4 h-4 text-[#35D6C5]" />
+                <ListMusic className="w-4 h-4 text-[#E5C365]" />
                 <span className="text-xs sm:text-sm font-black text-white">
                   مكتبة أغاني التخرج ({songs.length})
                 </span>
-                <span className="px-2 py-0.5 rounded-full bg-[#35D6C5]/15 text-[#35D6C5] text-[10px] font-bold border border-[#35D6C5]/30">
+                <span className="px-2 py-0.5 rounded-full bg-[#D4AF37]/15 text-[#E5C365] text-[10px] font-bold border border-[#D4AF37]/40">
                   دفعة 2027
                 </span>
               </div>

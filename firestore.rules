@@ -245,6 +245,39 @@ service cloud.firestore {
         incoming().totalCreations is number && incoming().totalCreations >= 0;
       allow delete: if false;
     }
+
+    // 23. Three-Tier Announcements (/announcements/{annId})
+    match /announcements/{annId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(annId) &&
+        incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 300;
+      allow delete: if isValidId(annId);
+    }
+
+    // 24. Telegram Bot Subscriptions (/telegram_subscriptions/{subId})
+    match /telegram_subscriptions/{subId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(subId) &&
+        incoming().chatId is string && incoming().chatId.size() >= 1 &&
+        incoming().status in ['active', 'unsubscribed', 'blocked_by_user'];
+      allow delete: if isValidId(subId);
+    }
+
+    // 25. Telegram Bot Temporary Verification Codes (/telegram_link_codes/{codeId})
+    match /telegram_link_codes/{codeId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(codeId) &&
+        incoming().code is string && incoming().code.size() >= 3;
+      allow delete: if isValidId(codeId);
+    }
+
+    // 26. Telegram Bot Notification Logs (/notification_logs/{logId})
+    match /notification_logs/{logId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(logId) &&
+        incoming().title is string && incoming().message is string;
+      allow delete: if false;
+    }
   }
 }
 

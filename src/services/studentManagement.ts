@@ -23,7 +23,11 @@ import {
   AuditLogEntry,
   PaymentStatus,
   PaymentMethod,
+  PaymentEventTarget,
   UserRole,
+  BulkStudentParsedRow,
+  BulkStudentParseErrorLine,
+  BulkImportRowDecision,
 } from '../types';
 import { calculatePaymentStatus, LocalStorageManager } from './storage';
 import { OFFICIAL_244_ROSTER, OfficialRosterStudent } from './officialRosterData';
@@ -385,7 +389,7 @@ export const REVIEW_14_CANDIDATES_MAP = new Map<
   ],
 ]);
 
-// Calculate balance and payment status strictly from verified payments (Requirement 3, 5, 7, 9)
+// Calculate balance and payment status strictly from verified payments, keeping Scrub Party and Official Graduation Party 100% separate (Modules 2, 11, 12)
 export function recalculateStudentFinancials(
   student: ScrubStudent,
   allPaymentsForStudent: StudentPayment[]
@@ -394,20 +398,24 @@ export function recalculateStudentFinancials(
     (p) => p.studentId === student.id && p.verificationStatus !== 'voided'
   );
 
-  const verifiedList = activePayments.filter(
+  // 1. Scrub Party Payments (default when eventTarget is undefined or 'scrub_night')
+  const scrubActivePayments = activePayments.filter(
+    (p) => !p.eventTarget || p.eventTarget === 'scrub_night'
+  );
+  const scrubVerifiedList = scrubActivePayments.filter(
     (p) => p.isVerified && p.verificationStatus === 'verified'
   );
 
-  const verifiedPaidIQD = verifiedList.reduce(
+  const verifiedPaidIQD = scrubVerifiedList.reduce(
     (sum, p) => sum + Math.max(0, Math.round(Number(p.amountIQD) || 0)),
     0
   );
 
-  const pendingPaidIQD = activePayments
+  const pendingPaidIQD = scrubActivePayments
     .filter((p) => !p.isVerified || p.verificationStatus === 'pending')
     .reduce((sum, p) => sum + Math.max(0, Math.round(Number(p.amountIQD) || 0)), 0);
 
-  const latestVerifiedDate = verifiedList
+  const latestVerifiedDate = scrubVerifiedList
     .map((p) => p.date)
     .filter(Boolean)
     .sort()
@@ -427,8 +435,69 @@ export function recalculateStudentFinancials(
           effectiveNeedsReview
         );
 
+  // 2. Official Graduation Party Payments (strictly isolated from Scrub Party)
+  const officialActivePayments = activePayments.filter(
+    (p) => p.eventTarget === 'official_grad'
+  );
+  const officialVerifiedList = officialActivePayments.filter(
+    (p) => p.isVerified && p.verificationStatus === 'verified'
+  );
+  const officialVerifiedPaidIQD = officialVerifiedList.reduce(
+    (sum, p) => sum + Math.max(0, Math.round(Number(p.amountIQD) || 0)),
+    0
+  );
+  const officialPendingPaidIQD = officialActivePayments
+    .filter((p) => !p.isVerified || p.verificationStatus === 'pending')
+    .reduce((sum, p) => sum + Math.max(0, Math.round(Number(p.amountIQD) || 0)), 0);
+  const officialLatestDate = officialVerifiedList
+    .map((p) => p.date)
+    .filter(Boolean)
+    .sort()
+    .pop();
+  const officialTotalFeeIQD =
+    typeof student.officialTotalFeeIQD === 'number' && student.officialTotalFeeIQD >= 0
+      ? Math.round(student.officialTotalFeeIQD)
+      : 50000;
+  const officialRemainingBalanceIQD = Math.max(
+    0,
+    officialTotalFeeIQD - officialVerifiedPaidIQD
+  );
+  const officialPaymentStatus: PaymentStatus =
+    officialRemainingBalanceIQD === 0 && (officialVerifiedPaidIQD > 0 || officialTotalFeeIQD === 0)
+      ? 'completed'
+      : officialVerifiedPaidIQD > 0
+      ? 'partial'
+      : 'unpaid';
+
+  // Derive tripleName and surname defaults if not yet populated
+  const nameTokens = (student.fullName || '').trim().split(/\s+/).filter(Boolean);
+  const derivedTripleName =
+    student.tripleName ||
+    (nameTokens.length >= 3 ? nameTokens.slice(0, 3).join(' ') : student.fullName);
+  const derivedSurname =
+    student.surname || (nameTokens.length >= 4 ? nameTokens[nameTokens.length - 1] : '');
+
   return {
     ...student,
+    tripleName: derivedTripleName,
+    surname: derivedSurname,
+    academicStage: student.academicStage || 'المرحلة الثانية',
+    departmentName: student.departmentName || 'قسم تقنيات التمريض',
+    studyType: student.studyType || 'صباحي',
+    graduationYear: student.graduationYear || '2027',
+    academicStatus: student.academicStatus || 'مستمر',
+    scrubPartySubscribed:
+      typeof student.scrubPartySubscribed === 'boolean'
+        ? student.scrubPartySubscribed
+        : verifiedPaidIQD > 0,
+    officialPartySubscribed:
+      typeof student.officialPartySubscribed === 'boolean'
+        ? student.officialPartySubscribed
+        : officialVerifiedPaidIQD > 0,
+    sashColor: student.sashColor || 'تركوازي ذهبي',
+    sashPrintedName: student.sashPrintedName || student.fullName,
+    sashDeliveryStatus: student.sashDeliveryStatus || 'لم يستلم',
+    suppliesDeliveryStatus: student.suppliesDeliveryStatus || 'لم يستلم',
     totalFeeIQD,
     verifiedPaidIQD,
     pendingPaidIQD,
@@ -437,6 +506,12 @@ export function recalculateStudentFinancials(
     lastPaymentDate: latestVerifiedDate || student.lastPaymentDate,
     needsReview: effectiveNeedsReview,
     paymentStatus,
+    officialTotalFeeIQD,
+    officialVerifiedPaidIQD,
+    officialPendingPaidIQD,
+    officialRemainingBalanceIQD,
+    officialPaymentStatus,
+    officialLastPaymentDate: officialLatestDate || student.officialLastPaymentDate,
     matchStatus:
       verifiedPaidIQD > 0
         ? 'confirmed'
@@ -661,6 +736,12 @@ export async function recordSystemAuditLog(entry: {
   actorRole?: string;
   details: string;
   affectedCount?: number;
+  reason?: string;
+  eventTarget?: PaymentEventTarget;
+  amountIQD?: number;
+  studentId?: string;
+  studentName?: string;
+  operationCategory?: AuditLogEntry['operationCategory'];
   entityType: AuditLogEntry['entityType'];
 }): Promise<AuditLogEntry> {
   const nowIso = new Date().toISOString();
@@ -676,7 +757,14 @@ export async function recordSystemAuditLog(entry: {
     actorRole: entry.actorRole || 'super_admin',
     details: entry.details,
     affectedCount: entry.affectedCount,
+    reason: entry.reason,
+    eventTarget: entry.eventTarget,
+    amountIQD: entry.amountIQD,
+    studentId: entry.studentId,
+    studentName: entry.studentName,
+    operationCategory: entry.operationCategory,
     timestamp: displayTime,
+    isoTimestamp: nowIso,
     entityType: entry.entityType,
   };
 
@@ -688,15 +776,26 @@ export async function recordSystemAuditLog(entry: {
     actorRole: logEntry.actorRole,
     details: logEntry.details,
     affectedCount: logEntry.affectedCount,
+    reason: logEntry.reason,
+    eventTarget: logEntry.eventTarget,
+    amountIQD: logEntry.amountIQD,
+    studentId: logEntry.studentId,
+    studentName: logEntry.studentName,
+    operationCategory: logEntry.operationCategory,
+    isoTimestamp: nowIso,
     entityType: logEntry.entityType,
   });
 
   if (auth.currentUser) {
     try {
-      await setDoc(doc(db, 'audit_logs', logId), {
-        ...logEntry,
-        timestamp: nowIso,
-      });
+      const cleanLog = Object.fromEntries(
+        Object.entries({
+          ...logEntry,
+          timestamp: nowIso,
+          isoTimestamp: nowIso,
+        }).filter(([_, v]) => v !== undefined)
+      );
+      await setDoc(doc(db, 'audit_logs', logId), cleanLog);
     } catch (e) {
       console.warn('Firestore audit log sync notice:', e);
     }
@@ -2178,4 +2277,1129 @@ export async function reconcileAndImportSubmitted46Names(params: {
     report,
   };
 }
+
+// ============================================================================
+// MODULE 1 & MODULE 9: SMART BULK STUDENT IMPORT PARSER & EXECUTOR
+// ============================================================================
+
+export const INITIAL_6_BULK_IMPORT_TEXT = [
+  'محمد باقر حسن - 35000',
+  'علي أكبر حسين عبيد - 35000',
+  'مريم صباح - 35000',
+  'علي قاسم عادل عبود - 35000',
+  'حسن سلام زيدان - 30000 - بدون كروة',
+  'يارا محمد علاوي - 35000',
+].join('\n');
+
+export function convertArabicDigitsToEnglish(input: string): string {
+  if (!input) return '';
+  const arabicDigits = '٠١٢٣٤٥٦٧٨٩';
+  const persianDigits = '۰۱۲۳۴۵۶۷۸۹';
+  return input
+    .replace(/[٠-٩]/g, (d) => String(arabicDigits.indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String(persianDigits.indexOf(d)));
+}
+
+function inferFemaleNursingTitle(name: string): 'nurse_m' | 'nurse_f' {
+  const firstToken = (name || '').trim().split(/\s+/)[0] || '';
+  const normFirst = normalizeArabicName(firstToken);
+  const femaleFirstNames = new Set([
+    'زهراء',
+    'فاطمه',
+    'زينب',
+    'مريم',
+    'حنين',
+    'طيبه',
+    'نور',
+    'حوراء',
+    'غدير',
+    'ايات',
+    'رقيه',
+    'شهد',
+    'شيماء',
+    'صفا',
+    'سعاد',
+    'سؤدد',
+    'سودد',
+    'منار',
+    'سكينه',
+    'ضحي',
+    'نرجس',
+    'ملاك',
+    'اسراء',
+    'دعاء',
+    'يارا',
+    'ساره',
+    'رسل',
+    'تبارك',
+    'غفران',
+    'نبأ',
+    'نبا',
+    'سجي',
+    'امنه',
+    'بنين',
+    'ايلاف',
+    'رند',
+    'رغد',
+    'هدي',
+    'عذراء',
+    'يقين',
+    'كوثر',
+  ]);
+  return femaleFirstNames.has(normFirst) ? 'nurse_f' : 'nurse_m';
+}
+
+/**
+ * Parses a single raw line from the Smart Bulk Student Import box.
+ * Supports formats:
+ * - محمد باقر حسن واصل 35 الف
+ * - علي أكبر حسين عبيد 35000
+ * - مريم صباح - ٣٥٠٠٠
+ * - حسن سلام زيدان - 30000 - بدون كروة
+ */
+export function parseSingleSmartStudentLine(
+  rawLine: string,
+  defaultTotalFeeIQD = 35000
+): {
+  valid: boolean;
+  extractedName: string;
+  paidAmountIQD: number;
+  extractedNotes: string;
+  errorReason?: string;
+} {
+  const trimmed = (rawLine || '').trim();
+  if (!trimmed) {
+    return {
+      valid: false,
+      extractedName: '',
+      paidAmountIQD: 0,
+      extractedNotes: '',
+      errorReason: 'سطر فارغ',
+    };
+  }
+
+  // Convert Arabic/Persian digits to English digits for uniform parsing
+  let work = convertArabicDigitsToEnglish(trimmed);
+
+  // Strip optional leading index number like "1-" or "1." or "١ -"
+  work = work.replace(/^\s*\d+\s*[\-\.\)\:]\s*/, '').trim();
+
+  // Remove thousands separators inside numbers like 35,000 -> 35000
+  work = work.replace(/(\d),(\d{3})\b/g, '$1$2');
+
+  let paidAmountIQD: number | null = null;
+  let namePart = '';
+  const notesParts: string[] = [];
+
+  // Pattern 1: Check if separated by explicit delimiters (- , — , – , | , /)
+  const dashSegments = work
+    .split(/\s*[\-\—\–\|\/]\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const parseAmountToken = (segment: string): { found: boolean; amount: number; leftoverText: string } => {
+    const cleanSeg = segment.trim();
+    // Match e.g. "واصل 35 الف", "35 الف", "35 ألف", "35000 دينار", "30000"
+    const matchWithThousandWord = cleanSeg.match(
+      /(?:واصل|مدفوع|دفع|عربون)?\s*(\d+(?:\.\d+)?)\s*(?:الف|ألف|الاف|آلاف)\s*(?:دينار|د\.ع)?/i
+    );
+    if (matchWithThousandWord) {
+      const numVal = Number(matchWithThousandWord[1]);
+      const amount = numVal < 1000 ? Math.round(numVal * 1000) : Math.round(numVal);
+      const leftover = cleanSeg.replace(matchWithThousandWord[0], '').trim();
+      return { found: true, amount, leftoverText: leftover };
+    }
+
+    const matchPlainNumber = cleanSeg.match(
+      /(?:واصل|مدفوع|دفع|عربون)?\s*(\d{1,7})\s*(?:الف|ألف|الاف|آلاف|دينار|د\.ع)?/i
+    );
+    if (matchPlainNumber) {
+      const fullMatched = matchPlainNumber[0];
+      const rawNum = Number(matchPlainNumber[1]);
+      const hasThousandWord = /(?:الف|ألف|الاف|آلاف)/i.test(fullMatched);
+      const amount =
+        hasThousandWord && rawNum < 1000
+          ? Math.round(rawNum * 1000)
+          : rawNum > 0 && rawNum <= 100 && /(?:واصل|مدفوع|دفع)/i.test(fullMatched)
+          ? Math.round(rawNum * 1000)
+          : Math.round(rawNum);
+      const leftover = cleanSeg.replace(fullMatched, '').trim();
+      return { found: true, amount, leftoverText: leftover };
+    }
+
+    if (/^(?:صفر|غير مدفوع|لم يدفع)$/i.test(cleanSeg)) {
+      return { found: true, amount: 0, leftoverText: '' };
+    }
+
+    return { found: false, amount: 0, leftoverText: cleanSeg };
+  };
+
+  if (dashSegments.length >= 2) {
+    namePart = dashSegments[0];
+    for (let i = 1; i < dashSegments.length; i++) {
+      const seg = dashSegments[i];
+      if (paidAmountIQD === null) {
+        const parsedAmt = parseAmountToken(seg);
+        if (parsedAmt.found) {
+          paidAmountIQD = parsedAmt.amount;
+          if (parsedAmt.leftoverText) {
+            notesParts.push(parsedAmt.leftoverText);
+          }
+          continue;
+        }
+      }
+      notesParts.push(seg);
+    }
+  }
+
+  // Pattern 2: Single inline string without dashes (e.g. "محمد باقر حسن واصل 35 الف" or "علي أكبر حسين عبيد 35000")
+  if (paidAmountIQD === null) {
+    const inlineMatch = work.match(
+      /^(.*?)\s+(?:(واصل|مدفوع|دفع|عربون)\s+)?(\d+(?:\.\d+)?)\s*(الف|ألف|الاف|آلاف)?\s*(?:دينار|د\.ع)?(?:\s+[\-\—\–]?\s*(.*))?$/i
+    );
+    if (inlineMatch) {
+      const candidateName = (inlineMatch[1] || '').replace(/[\-\—\–\:\|]+$/g, '').trim();
+      const rawNum = Number(inlineMatch[3]);
+      const hasThousandWord = Boolean(inlineMatch[4]);
+      const hasWaselKeyword = Boolean(inlineMatch[2]);
+      const trailingNote = (inlineMatch[5] || '').replace(/^[\-\—\–\:\|]+\s*/, '').trim();
+
+      if (candidateName && candidateName.length >= 2) {
+        namePart = candidateName;
+        paidAmountIQD =
+          (hasThousandWord || (hasWaselKeyword && rawNum <= 250)) && rawNum < 1000
+            ? Math.round(rawNum * 1000)
+            : Math.round(rawNum);
+        if (trailingNote) {
+          notesParts.push(trailingNote);
+        }
+      }
+    }
+  }
+
+  // Clean up namePart from any stray payment keywords
+  const cleanedName = (namePart || work)
+    .replace(/\b(واصل|مدفوع|دفع|دينار|عراقي|د\.ع)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleanedName || cleanedName.length < 3 || /^\d+$/.test(cleanedName)) {
+    return {
+      valid: false,
+      extractedName: cleanedName,
+      paidAmountIQD: 0,
+      extractedNotes: '',
+      errorReason: 'تعذر استخراج اسم طالب صحيح من هذا السطر (الاسم قصير جداً أو غير واضح).',
+    };
+  }
+
+  // Ensure name has at least 2 Arabic/letter tokens or valid name characters
+  const hasArabicLetters = /[\u0600-\u06FF]/.test(cleanedName);
+  if (!hasArabicLetters) {
+    return {
+      valid: false,
+      extractedName: cleanedName,
+      paidAmountIQD: 0,
+      extractedNotes: '',
+      errorReason: 'السطر لا يحتوي على اسم طالب باللغة العربية.',
+    };
+  }
+
+  if (paidAmountIQD === null || isNaN(paidAmountIQD) || paidAmountIQD < 0) {
+    return {
+      valid: false,
+      extractedName: cleanedName,
+      paidAmountIQD: 0,
+      extractedNotes: notesParts.join(' — '),
+      errorReason: 'لم يتم العثور على مبلغ مدفوع واضح في السطر (مثال: 35000 أو 35 الف أو 0).',
+    };
+  }
+
+  if (paidAmountIQD > 500000) {
+    return {
+      valid: false,
+      extractedName: cleanedName,
+      paidAmountIQD,
+      extractedNotes: notesParts.join(' — '),
+      errorReason: `المبلغ المستخرج (${paidAmountIQD.toLocaleString()}) يتجاوز الحد المنطقي المسموح به.`,
+    };
+  }
+
+  return {
+    valid: true,
+    extractedName: cleanedName,
+    paidAmountIQD,
+    extractedNotes: notesParts.filter(Boolean).join(' — '),
+  };
+}
+
+/**
+ * Analyzes a multi-line bulk student text list against existing students in the database.
+ * Never writes to the database — produces a comprehensive preview table & error list for Admin confirmation.
+ */
+export function parseSmartBulkStudentsText(params: {
+  rawText: string;
+  existingStudents: ScrubStudent[];
+  defaultTotalFeeIQD?: number;
+}): {
+  rows: BulkStudentParsedRow[];
+  errors: BulkStudentParseErrorLine[];
+} {
+  const { rawText, existingStudents, defaultTotalFeeIQD = 35000 } = params;
+  const lines = (rawText || '').split(/\r?\n/);
+  const activeExisting = existingStudents.filter((s) => s.status === 'active');
+
+  let nextSerial = getNextSequentialStudentNumber(existingStudents);
+  const seenInBatchNorm = new Map<string, number>();
+
+  const rows: BulkStudentParsedRow[] = [];
+  const errors: BulkStudentParseErrorLine[] = [];
+
+  lines.forEach((rawLine, idx) => {
+    const lineNumber = idx + 1;
+    const trimmed = rawLine.trim();
+    if (!trimmed) return;
+
+    const parsed = parseSingleSmartStudentLine(trimmed, defaultTotalFeeIQD);
+    if (!parsed.valid) {
+      errors.push({
+        lineNumber,
+        rawLine: trimmed,
+        reason: parsed.errorReason || 'سطر غير مفهوم',
+      });
+      return;
+    }
+
+    const normCandidate = normalizeArabicName(parsed.extractedName);
+    const candidateTokens = normCandidate.split(' ').filter(Boolean);
+
+    // Check duplicate inside the pasted batch itself
+    const previousBatchRow = seenInBatchNorm.get(normCandidate);
+    if (previousBatchRow !== undefined) {
+      const totalFee = defaultTotalFeeIQD;
+      const remaining = Math.max(0, totalFee - parsed.paidAmountIQD);
+      rows.push({
+        rowIndex: rows.length + 1,
+        rawLine: trimmed,
+        assignedSerialNumber: nextSerial++,
+        extractedName: parsed.extractedName,
+        normalizedName: normCandidate,
+        paidAmountIQD: parsed.paidAmountIQD,
+        totalFeeIQD: totalFee,
+        remainingAmountIQD: remaining,
+        extractedNotes: parsed.extractedNotes,
+        calculatedStatus: 'needs_review',
+        calculatedStatusArabic: 'يحتاج مراجعة',
+        matchType: 'duplicate_in_batch',
+        similarCandidates: [],
+        warningMessage: `تكرار داخل القائمة الملصقة نفسها مع السطر رقم (${previousBatchRow}) — تم تحديده كـ «تخطي» افتراضياً لمنع التكرار.`,
+        adminDecision: 'skip',
+      });
+      return;
+    }
+    seenInBatchNorm.set(normCandidate, lineNumber);
+
+    // 1. Check Exact Match in existing active students
+    const exactMatch = activeExisting.find(
+      (s) => normalizeArabicName(s.fullName) === normCandidate
+    );
+
+    // 2. Check Prefix / Similarity Matches in existing active students
+    // e.g. "محمد باقر حسن" matches "محمد باقر حسن عزيز" (#182)
+    // e.g. "علي أكبر حسين عبيد" matches "علي اكبر حسين عبيد عطيوي" (#152)
+    // e.g. "حسن سلام زيدان" matches "حسن سلام زيدان خلف" (#39)
+    // e.g. "يارا محمد علاوي" matches "يارا محمد علاوي جاسم" (#242)
+    // e.g. "مريم صباح" matches "مريم صباح عبدالحسين شعلان" (#205)
+    const similarMatches: BulkStudentParsedRow['similarCandidates'] = [];
+
+    for (const stu of activeExisting) {
+      if (exactMatch && stu.id === exactMatch.id) continue;
+      const sNorm = normalizeArabicName(stu.fullName);
+      const sTokens = sNorm.split(' ').filter(Boolean);
+
+      // Prefix match (candidate tokens match start of existing student tokens or vice versa)
+      if (
+        candidateTokens.length >= 2 &&
+        sTokens.length >= 2 &&
+        candidateTokens[0] === sTokens[0] &&
+        candidateTokens[1] === sTokens[1]
+      ) {
+        const allCandidateTokensMatchPrefix = candidateTokens.every(
+          (tok, i) => sTokens[i] === tok
+        );
+        const allExistingTokensMatchPrefix = sTokens.every(
+          (tok, i) => candidateTokens[i] === tok
+        );
+
+        if (allCandidateTokensMatchPrefix || allExistingTokensMatchPrefix) {
+          similarMatches.push({
+            id: stu.id,
+            studentNumber: stu.studentNumber,
+            fullName: stu.fullName,
+            currentPaidIQD: stu.verifiedPaidIQD,
+            section: stu.section,
+            similarityReason:
+              candidateTokens.length >= 3 && allCandidateTokensMatchPrefix
+                ? `تطابق في الاسم الثلاثي مع السجل الرسمي #${stu.studentNumber} (${stu.fullName})`
+                : `تشابه في الاسم الأول والثاني مع السجل #${stu.studentNumber} (${stu.fullName})`,
+          });
+        } else {
+          similarMatches.push({
+            id: stu.id,
+            studentNumber: stu.studentNumber,
+            fullName: stu.fullName,
+            currentPaidIQD: stu.verifiedPaidIQD,
+            section: stu.section,
+            similarityReason: `تشابه في الاسم الأول والثاني مع السجل #${stu.studentNumber} (${stu.fullName})`,
+          });
+        }
+      }
+    }
+
+    // Notice: Per Module 9, notes like "بدون كروة" do NOT automatically discount the 35,000 IQD fee
+    const totalFee = defaultTotalFeeIQD;
+    const remaining = Math.max(0, totalFee - parsed.paidAmountIQD);
+
+    let matchType: BulkStudentParsedRow['matchType'] = 'none';
+    let matchedExistingStudent: BulkStudentParsedRow['matchedExistingStudent'] = undefined;
+    let adminDecision: BulkImportRowDecision = 'add_new';
+    let selectedTargetStudentId: string | undefined = undefined;
+    let warningMessage: string | undefined = undefined;
+
+    if (exactMatch) {
+      matchType = 'exact_existing';
+      matchedExistingStudent = {
+        id: exactMatch.id,
+        studentNumber: exactMatch.studentNumber,
+        fullName: exactMatch.fullName,
+        currentPaidIQD: exactMatch.verifiedPaidIQD,
+        section: exactMatch.section,
+      };
+      selectedTargetStudentId = exactMatch.id;
+      adminDecision = 'update_existing';
+      warningMessage = `مطابق تماماً للسجل الموجود #${exactMatch.studentNumber} (${exactMatch.fullName}) — المدفوع السابق: ${exactMatch.verifiedPaidIQD.toLocaleString()} د.ع. سيتم تحديث بياناته ورصيده دون إنشاء سجل مكرر.`;
+    } else if (similarMatches.length > 0) {
+      matchType = 'similar_existing';
+      // Prefer official 1..244 roster record if available among similarMatches
+      const primarySimilar =
+        similarMatches.find((c) => c.studentNumber <= 244) || similarMatches[0];
+      matchedExistingStudent = {
+        id: primarySimilar.id,
+        studentNumber: primarySimilar.studentNumber,
+        fullName: primarySimilar.fullName,
+        currentPaidIQD: primarySimilar.currentPaidIQD,
+        section: primarySimilar.section,
+      };
+      selectedTargetStudentId = primarySimilar.id;
+      adminDecision = 'update_existing';
+      warningMessage =
+        similarMatches.length === 1
+          ? `${primarySimilar.similarityReason} — المدفوع السابق: ${primarySimilar.currentPaidIQD.toLocaleString()} د.ع. يرجى مراجعة القرار (تحديث السجل الموجود أو إضافته كطالب جديد).`
+          : `يوجد (${similarMatches.length}) طلاب بأسماء مشابهة في قاعدة البيانات: ${similarMatches
+              .map((c) => `#${c.studentNumber} ${c.fullName}`)
+              .join(' | ')}. يرجى اختيار القرار المناسب للمراجعة.`;
+    }
+
+    const assignedSerial = matchedExistingStudent
+      ? matchedExistingStudent.studentNumber
+      : nextSerial++;
+
+    // Determine status label per Module 1: مكتمل / مدفوع جزئياً / غير مدفوع / يحتاج مراجعة
+    let calculatedStatus: BulkStudentParsedRow['calculatedStatus'] = 'unpaid';
+    let calculatedStatusArabic: BulkStudentParsedRow['calculatedStatusArabic'] = 'غير مدفوع';
+
+    if (similarMatches.length > 1) {
+      calculatedStatus = 'needs_review';
+      calculatedStatusArabic = 'يحتاج مراجعة';
+    } else if (parsed.paidAmountIQD >= totalFee && totalFee > 0) {
+      calculatedStatus = 'completed';
+      calculatedStatusArabic = 'مكتمل';
+    } else if (parsed.paidAmountIQD > 0) {
+      calculatedStatus = 'partial';
+      calculatedStatusArabic = 'مدفوع جزئياً';
+    } else {
+      calculatedStatus = 'unpaid';
+      calculatedStatusArabic = 'غير مدفوع';
+    }
+
+    rows.push({
+      rowIndex: rows.length + 1,
+      rawLine: trimmed,
+      assignedSerialNumber: assignedSerial,
+      extractedName: parsed.extractedName,
+      normalizedName: normCandidate,
+      paidAmountIQD: parsed.paidAmountIQD,
+      totalFeeIQD: totalFee,
+      remainingAmountIQD: remaining,
+      extractedNotes: parsed.extractedNotes,
+      calculatedStatus,
+      calculatedStatusArabic,
+      matchType,
+      matchedExistingStudent,
+      similarCandidates: similarMatches,
+      warningMessage,
+      adminDecision,
+      selectedTargetStudentId,
+    });
+  });
+
+  return { rows, errors };
+}
+
+/**
+ * Executes the confirmed Smart Bulk Student Import safely and idempotently.
+ * - For rows with `adminDecision === 'update_existing'`: updates the existing student record, appends notes,
+ *   and if `paidAmountIQD > currentVerifiedPaidIQD` (or if admin wants the student's total verified Scrub paid to equal `paidAmountIQD`),
+ *   records a verified installment payment for the difference (so payments are never double-counted!).
+ * - For rows with `adminDecision === 'add_new'`: creates a new student profile with sequential number and records their initial payment if > 0.
+ * - For rows with `adminDecision === 'skip'`: skips safely.
+ */
+export async function executeSmartBulkStudentImport(params: {
+  confirmedRows: BulkStudentParsedRow[];
+  existingStudents: ScrubStudent[];
+  existingPayments: StudentPayment[];
+  actorName: string;
+  actorUid?: string;
+}): Promise<{
+  success: boolean;
+  message: string;
+  addedCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  paymentsRecordedCount: number;
+  totalAddedAmountIQD: number;
+  students: ScrubStudent[];
+  studentPayments: StudentPayment[];
+}> {
+  const {
+    confirmedRows,
+    existingStudents,
+    existingPayments,
+    actorName,
+    actorUid,
+  } = params;
+
+  const nowIso = new Date().toISOString();
+  const todayDate = nowIso.split('T')[0];
+  const currentTime = nowIso.split('T')[1]?.substring(0, 5) || '12:00';
+
+  const studentsMap = new Map<string, ScrubStudent>();
+  for (const s of deduplicateStudentsList(existingStudents)) {
+    studentsMap.set(s.id, { ...s });
+  }
+
+  const updatedPayments = [...deduplicatePaymentsList(existingPayments)];
+  const touchedStudents: ScrubStudent[] = [];
+  const newPaymentsToPersist: StudentPayment[] = [];
+
+  let addedCount = 0;
+  let updatedCount = 0;
+  let skippedCount = 0;
+  let paymentsRecordedCount = 0;
+  let totalAddedAmountIQD = 0;
+
+  for (const row of confirmedRows) {
+    if (row.adminDecision === 'skip') {
+      skippedCount++;
+      continue;
+    }
+
+    if (row.adminDecision === 'update_existing') {
+      const targetId =
+        row.selectedTargetStudentId || row.matchedExistingStudent?.id;
+      const existingStu = targetId ? studentsMap.get(targetId) : undefined;
+
+      if (existingStu) {
+        // Calculate current verified scrub payments for this student
+        const currentScrubPayments = updatedPayments.filter(
+          (p) =>
+            p.studentId === existingStu.id &&
+            (!p.eventTarget || p.eventTarget === 'scrub_night') &&
+            p.verificationStatus !== 'voided' &&
+            p.isVerified
+        );
+        const currentPaidSum = currentScrubPayments.reduce(
+          (sum, p) => sum + Math.max(0, Math.round(Number(p.amountIQD) || 0)),
+          0
+        );
+
+        // Determine if we need to record a payment delta to reach row.paidAmountIQD
+        const deltaIQD = row.paidAmountIQD - currentPaidSum;
+        if (deltaIQD > 0) {
+          const installmentNum = currentScrubPayments.length + 1;
+          const deterministicPayId = `scrub-pay-bulk-${existingStu.id}-${row.paidAmountIQD}`;
+          const alreadyHasDeterministic = updatedPayments.some(
+            (p) => p.id === deterministicPayId && p.verificationStatus !== 'voided'
+          );
+
+          if (!alreadyHasDeterministic) {
+            const newPay: StudentPayment = {
+              id: deterministicPayId,
+              studentId: existingStu.id,
+              studentNumber: existingStu.studentNumber,
+              studentName: existingStu.fullName,
+              linkedUserId: existingStu.linkedUserId,
+              eventTarget: 'scrub_night',
+              installmentNumber: installmentNum,
+              amountIQD: deltaIQD,
+              paymentType:
+                row.paidAmountIQD >= existingStu.totalFeeIQD
+                  ? 'final_settlement'
+                  : currentPaidSum === 0
+                  ? 'initial_deposit'
+                  : 'installment',
+              paymentMethod: 'cash',
+              receiptNumber: `SCRUB-BLK-${String(existingStu.studentNumber).padStart(3, '0')}-${installmentNum}`,
+              referenceCode: `BULK-${Date.now().toString().slice(-5)}-${existingStu.studentNumber}`,
+              date: todayDate,
+              time: currentTime,
+              notes: row.extractedNotes
+                ? `${row.extractedNotes} (استيراد جماعي — إكمال الرصيد المدفوع إلى ${row.paidAmountIQD.toLocaleString()} د.ع)`
+                : `دفعة مسجلة عبر نظام الإضافة الجماعية (إجمالي المدفوع: ${row.paidAmountIQD.toLocaleString()} د.ع)`,
+              isVerified: true,
+              verificationStatus: 'verified',
+              recordedBy: actorName,
+              recordedByUid: actorUid,
+              verifiedBy: actorName,
+              verifiedAt: nowIso,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            };
+            updatedPayments.push(newPay);
+            newPaymentsToPersist.push(newPay);
+            paymentsRecordedCount++;
+            totalAddedAmountIQD += deltaIQD;
+          }
+        }
+
+        // Merge notes without losing existing notes
+        const mergedNotes = row.extractedNotes
+          ? existingStu.notes && !existingStu.notes.includes(row.extractedNotes)
+            ? `${row.extractedNotes} | ${existingStu.notes}`
+            : row.extractedNotes
+          : existingStu.notes;
+
+        const updatedStuObj = recalculateStudentFinancials(
+          {
+            ...existingStu,
+            totalFeeIQD: row.totalFeeIQD > 0 ? row.totalFeeIQD : existingStu.totalFeeIQD,
+            notes: mergedNotes,
+            adminNotes: row.extractedNotes || existingStu.adminNotes,
+            needsReview: false,
+            updatedAt: nowIso,
+          },
+          updatedPayments
+        );
+
+        studentsMap.set(existingStu.id, updatedStuObj);
+        touchedStudents.push(updatedStuObj);
+        updatedCount++;
+        continue;
+      }
+    }
+
+    // Otherwise: Add as a new independent student record ('add_new')
+    const currentListForNum = Array.from(studentsMap.values());
+    const nextNum = getNextSequentialStudentNumber(currentListForNum);
+    const normName = normalizeArabicName(row.extractedName);
+    const deterministicNewId = `scrub-stu-bulk-${nextNum}-${Date.now().toString().slice(-4)}`;
+
+    const baseNewStudent: ScrubStudent = {
+      id: deterministicNewId,
+      studentNumber: nextNum,
+      section: 'مضاف حديثاً',
+      fullName: row.extractedName,
+      normalizedName: normName,
+      preferredTitle: inferFemaleNursingTitle(row.extractedName),
+      totalFeeIQD: row.totalFeeIQD > 0 ? row.totalFeeIQD : 35000,
+      verifiedPaidIQD: 0,
+      pendingPaidIQD: 0,
+      remainingBalanceIQD: row.totalFeeIQD > 0 ? row.totalFeeIQD : 35000,
+      paymentStatus: 'unpaid',
+      status: 'active',
+      isLinkedToAccount: false,
+      needsReview: false,
+      notes: row.extractedNotes || undefined,
+      adminNotes: row.extractedNotes || undefined,
+      addedBy: actorName,
+      addedByUid: actorUid,
+      initialPaidOnAddIQD: row.paidAmountIQD,
+      createdAt: todayDate,
+      updatedAt: nowIso,
+    };
+
+    if (row.paidAmountIQD > 0) {
+      const payId = `scrub-pay-bulk-new-${deterministicNewId}-1`;
+      const newPay: StudentPayment = {
+        id: payId,
+        studentId: deterministicNewId,
+        studentNumber: nextNum,
+        studentName: row.extractedName,
+        eventTarget: 'scrub_night',
+        installmentNumber: 1,
+        amountIQD: row.paidAmountIQD,
+        paymentType:
+          row.paidAmountIQD >= baseNewStudent.totalFeeIQD
+            ? 'final_settlement'
+            : 'initial_deposit',
+        paymentMethod: 'cash',
+        receiptNumber: `SCRUB-BLK-${String(nextNum).padStart(3, '0')}-1`,
+        referenceCode: `BULK-NEW-${nextNum}`,
+        date: todayDate,
+        time: currentTime,
+        notes: row.extractedNotes
+          ? `${row.extractedNotes} (دفعة مسجلة عند الإضافة الجماعية)`
+          : 'دفعة مسجلة عند الإضافة الجماعية',
+        isVerified: true,
+        verificationStatus: 'verified',
+        recordedBy: actorName,
+        recordedByUid: actorUid,
+        verifiedBy: actorName,
+        verifiedAt: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      updatedPayments.push(newPay);
+      newPaymentsToPersist.push(newPay);
+      paymentsRecordedCount++;
+      totalAddedAmountIQD += row.paidAmountIQD;
+    }
+
+    const finalizedNewStudent = recalculateStudentFinancials(
+      baseNewStudent,
+      updatedPayments
+    );
+    studentsMap.set(finalizedNewStudent.id, finalizedNewStudent);
+    touchedStudents.push(finalizedNewStudent);
+    addedCount++;
+  }
+
+  const finalStudentsList = Array.from(studentsMap.values()).sort(
+    (a, b) => a.studentNumber - b.studentNumber
+  );
+
+  // Save to LocalStorage
+  ScrubStudentStorage.saveStudents(finalStudentsList);
+  ScrubStudentStorage.saveStudentPayments(updatedPayments);
+
+  // Safe chunked Firestore batch writes (max 400 operations per batch)
+  if (touchedStudents.length > 0 || newPaymentsToPersist.length > 0) {
+    try {
+      const ops: Array<{ type: 'student' | 'payment'; id: string; data: any }> = [
+        ...touchedStudents.map((s) => ({
+          type: 'student' as const,
+          id: s.id,
+          data: Object.fromEntries(
+            Object.entries(s).filter(([_, v]) => v !== undefined)
+          ),
+        })),
+        ...newPaymentsToPersist.map((p) => ({
+          type: 'payment' as const,
+          id: p.id,
+          data: Object.fromEntries(
+            Object.entries(p).filter(([_, v]) => v !== undefined)
+          ),
+        })),
+      ];
+
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+        const chunk = ops.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        for (const op of chunk) {
+          const colName = op.type === 'student' ? 'scrub_students' : 'student_payments';
+          batch.set(doc(db, colName, op.id), op.data, { merge: true });
+        }
+        await batch.commit();
+      }
+    } catch (e) {
+      console.warn('Firestore executeSmartBulkStudentImport batch notice:', e);
+    }
+
+    await recordSystemAuditLog({
+      action: 'اعتماد وتنفيذ الإضافة الجماعية الذكية للطلاب والمدفوعات',
+      performedBy: actorName,
+      actorUid,
+      details: `تم تنفيذ عملية الإضافة الجماعية: إضافة (${addedCount}) طالب جديد، تحديث (${updatedCount}) طالب موجود دون تكرار، تخطي (${skippedCount}) سطر، وتسجيل (${paymentsRecordedCount}) عملية دفع بمجموع مضاف (${totalAddedAmountIQD.toLocaleString()} د.ع).`,
+      affectedCount: addedCount + updatedCount,
+      amountIQD: totalAddedAmountIQD,
+      eventTarget: 'scrub_night',
+      operationCategory: addedCount > 0 ? 'student_added' : 'payment_added',
+      entityType: 'scrub_student',
+    });
+  }
+
+  return {
+    success: true,
+    message: `تم اعتماد القائمة بنجاح: تحديث (${updatedCount}) سجل موجود، إضافة (${addedCount}) طالب جديد، وتسجيل (${paymentsRecordedCount}) دفعة مالية بمجموع (${totalAddedAmountIQD.toLocaleString()} د.ع).`,
+    addedCount,
+    updatedCount,
+    skippedCount,
+    paymentsRecordedCount,
+    totalAddedAmountIQD,
+    students: finalStudentsList,
+    studentPayments: updatedPayments,
+  };
+}
+
+// ============================================================================
+// MODULE 2 & MODULE 11: 4-INSTALLMENTS BREAKDOWN & COMPLETE PROFILE EXPORTS
+// ============================================================================
+
+export interface InstallmentSlotSummary {
+  installmentNumber: number;
+  labelArabic: string;
+  payment?: StudentPayment;
+  amountIQD: number;
+  date: string;
+  time: string;
+  recordedBy: string;
+  notes: string;
+  receiptNumber: string;
+  isPaid: boolean;
+}
+
+/**
+ * Computes the 4 structured installments (الدفعة الأولى، الدفعة الثانية، الدفعة الثالثة، الدفعة الرابعة)
+ * plus any additional installments (5+) for a student and a specific party (`scrub_night` or `official_grad`).
+ */
+export function getInstallmentsBreakdownForStudent(
+  studentId: string,
+  payments: StudentPayment[],
+  eventTarget: PaymentEventTarget = 'scrub_night'
+): {
+  slots: InstallmentSlotSummary[];
+  extraPayments: StudentPayment[];
+  totalVerifiedIQD: number;
+  lastPaymentDate: string;
+} {
+  const validPayments = payments
+    .filter((p) => {
+      const target = p.eventTarget || 'scrub_night';
+      return (
+        p.studentId === studentId &&
+        target === eventTarget &&
+        p.verificationStatus !== 'voided' &&
+        p.isVerified
+      );
+    })
+    .sort((a, b) => {
+      const numA = a.installmentNumber || 0;
+      const numB = b.installmentNumber || 0;
+      if (numA > 0 && numB > 0 && numA !== numB) return numA - numB;
+      return `${a.date}T${a.time || '00:00'}`.localeCompare(
+        `${b.date}T${b.time || '00:00'}`
+      );
+    });
+
+  const labels = [
+    'الدفعة الأولى',
+    'الدفعة الثانية',
+    'الدفعة الثالثة',
+    'الدفعة الرابعة',
+  ];
+
+  const slots: InstallmentSlotSummary[] = [1, 2, 3, 4].map((num, idx) => {
+    // Match either explicit installmentNumber === num OR positional index if installmentNumber not set
+    const explicitMatch = validPayments.find((p) => p.installmentNumber === num);
+    const positionalMatch = !explicitMatch ? validPayments[idx] : undefined;
+    const matched =
+      explicitMatch ||
+      (positionalMatch && !positionalMatch.installmentNumber ? positionalMatch : undefined);
+
+    return {
+      installmentNumber: num,
+      labelArabic: labels[idx],
+      payment: matched,
+      amountIQD: matched ? Math.max(0, Math.round(Number(matched.amountIQD) || 0)) : 0,
+      date: matched?.date || '-',
+      time: matched?.time || '-',
+      recordedBy: matched?.recordedBy || '-',
+      notes: matched?.notes || '',
+      receiptNumber: matched?.receiptNumber || '-',
+      isPaid: Boolean(matched && Number(matched.amountIQD) > 0),
+    };
+  });
+
+  const usedIds = new Set(slots.map((s) => s.payment?.id).filter(Boolean));
+  const extraPayments = validPayments.filter((p) => !usedIds.has(p.id));
+  const totalVerifiedIQD = validPayments.reduce(
+    (sum, p) => sum + Math.max(0, Math.round(Number(p.amountIQD) || 0)),
+    0
+  );
+  const lastPaymentDate =
+    validPayments.length > 0
+      ? validPayments[validPayments.length - 1].date
+      : '-';
+
+  return {
+    slots,
+    extraPayments,
+    totalVerifiedIQD,
+    lastPaymentDate,
+  };
+}
+
+/**
+ * Export Complete Student Profiles (Module 11) to CSV with 4-installment breakdown for Scrub & Official Graduation.
+ */
+export function exportCompleteStudentProfilesCSV(
+  students: ScrubStudent[],
+  payments: StudentPayment[]
+): string {
+  const active = students.filter((s) => s.status === 'active');
+  const headers = [
+    'الرقم التسلسلي',
+    'الاسم الكامل',
+    'الشعبة',
+    'الدراسة',
+    'حالة التخرج',
+    'المشاركة في حفلة السكراب',
+    'المشاركة في الحفلة الرسمية',
+    'نص الوشاح',
+    'مطلوب السكراب (د.ع)',
+    'الدفعة 1 سكراب',
+    'الدفعة 2 سكراب',
+    'الدفعة 3 سكراب',
+    'الدفعة 4 سكراب',
+    'إجمالي مدفوع السكراب',
+    'متبقي السكراب',
+    'حالة دفع السكراب',
+    'مطلوب الحفلة الرسمية (د.ع)',
+    'مدفوع الحفلة الرسمية (د.ع)',
+    'متبقي الحفلة الرسمية (د.ع)',
+    'حالة اشتراك Telegram',
+    'رقم الهاتف',
+    'ملاحظات الإدارة',
+  ];
+
+  const rows = active.map((s) => {
+    const scrubInst = getInstallmentsBreakdownForStudent(s.id, payments, 'scrub_night');
+    const gradFee = s.officialGradTotalFeeIQD ?? 0;
+    const gradPaid = getOfficialGradPaidAmountForStudent(s, payments);
+    const gradRem = Math.max(0, gradFee - gradPaid);
+    const scrubFee = s.totalFeeIQD > 0 ? s.totalFeeIQD : 35000;
+    const scrubPaid = scrubInst.totalVerifiedIQD;
+    const scrubRem = Math.max(0, scrubFee - scrubPaid);
+
+    const tgStatus =
+      s.telegramSubStatus === 'active'
+        ? 'مشترك ومربوط'
+        : s.telegramSubStatus === 'blocked_by_user'
+        ? 'محظور من المستخدم'
+        : 'غير مربوط';
+
+    return [
+      s.studentNumber,
+      `"${(s.fullName || '').replace(/"/g, '""')}"`,
+      `"${(s.section || '').replace(/"/g, '""')}"`,
+      `"${s.studyType === 'evening' ? 'مسائي' : 'صباحي'}"`,
+      `"${s.graduationEligibility === 'postponed' ? 'مؤجل' : 'مؤهل للتخرج'}"`,
+      `"${s.participatingScrubParty === false ? 'غير مشارك' : 'مشارك'}"`,
+      `"${s.participatingOfficialGrad === false ? 'غير مشارك' : 'مشارك'}"`,
+      `"${(s.sashText || '').replace(/"/g, '""')}"`,
+      scrubFee,
+      scrubInst.slots[0].amountIQD,
+      scrubInst.slots[1].amountIQD,
+      scrubInst.slots[2].amountIQD,
+      scrubInst.slots[3].amountIQD,
+      scrubPaid,
+      scrubRem,
+      `"${getUnifiedPaymentStatusArabic(s)}"`,
+      gradFee,
+      gradPaid,
+      gradRem,
+      `"${tgStatus}"`,
+      `"${(s.phone || '').replace(/"/g, '""')}"`,
+      `"${(s.adminNotes || s.notes || '').replace(/"/g, '""')}"`,
+    ];
+  });
+
+  return '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+}
+
+/**
+ * Export Complete Student Profiles (Module 11) to formatted RTL Excel (.xls).
+ */
+export function exportCompleteStudentProfilesExcelXLS(
+  students: ScrubStudent[],
+  payments: StudentPayment[]
+): string {
+  const active = students.filter((s) => s.status === 'active');
+  const escapeHtml = (str: string) =>
+    String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const rowsHtml = active
+    .map((s) => {
+      const scrubInst = getInstallmentsBreakdownForStudent(
+        s.id,
+        payments,
+        'scrub_night'
+      );
+      const gradFee = s.officialGradTotalFeeIQD ?? 0;
+      const gradPaid = getOfficialGradPaidAmountForStudent(s, payments);
+      const gradRem = Math.max(0, gradFee - gradPaid);
+      const scrubFee = s.totalFeeIQD > 0 ? s.totalFeeIQD : 35000;
+      const scrubPaid = scrubInst.totalVerifiedIQD;
+      const scrubRem = Math.max(0, scrubFee - scrubPaid);
+      const statusText = getUnifiedPaymentStatusArabic(s);
+
+      return `<tr>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;font-weight:bold;">${s.studentNumber}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;font-weight:bold;">${escapeHtml(s.fullName)}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${escapeHtml(s.section || '-')}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${s.studyType === 'evening' ? 'مسائي' : 'صباحي'}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${s.participatingScrubParty === false ? 'غير مشارك' : 'مشارك'}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${escapeHtml(s.sashText || '-')}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${scrubFee}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${scrubInst.slots[0].amountIQD}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${scrubInst.slots[1].amountIQD}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${scrubInst.slots[2].amountIQD}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${scrubInst.slots[3].amountIQD}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;font-weight:bold;color:#047857;">${scrubPaid}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;font-weight:bold;color:#b45309;">${scrubRem}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;font-weight:bold;">${escapeHtml(statusText)}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${gradFee}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;color:#1d4ed8;font-weight:bold;">${gradPaid}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${gradRem}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${s.telegramSubStatus === 'active' ? 'مشترك' : 'غير مربوط'}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${escapeHtml(s.adminNotes || s.notes || '')}</td>
+      </tr>`;
+    })
+    .join('\n');
+
+  return `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" dir="rtl" lang="ar">
+<head><meta charset="UTF-8" /></head>
+<body dir="rtl" style="font-family:'Cairo','Segoe UI',Tahoma,sans-serif;">
+  <table dir="rtl" style="border-collapse:collapse;width:100%;">
+    <thead>
+      <tr style="background-color:#0f172a;color:#ffffff;">
+        <th colspan="19" style="padding:12px;font-size:16px;text-align:center;">السجل الشامل لملفات طلاب دفعة التمريض 2027 (البيانات الشخصية والأكاديمية والمالية والدفعات الأربع)</th>
+      </tr>
+      <tr style="background-color:#1e293b;color:#ffffff;">
+        <th style="border:1px solid #475569;padding:8px;">#</th>
+        <th style="border:1px solid #475569;padding:8px;">الاسم الكامل</th>
+        <th style="border:1px solid #475569;padding:8px;">الشعبة</th>
+        <th style="border:1px solid #475569;padding:8px;">الدراسة</th>
+        <th style="border:1px solid #475569;padding:8px;">حفلة السكراب</th>
+        <th style="border:1px solid #475569;padding:8px;">نص الوشاح</th>
+        <th style="border:1px solid #475569;padding:8px;">مطلوب السكراب</th>
+        <th style="border:1px solid #475569;padding:8px;">الدفعة 1</th>
+        <th style="border:1px solid #475569;padding:8px;">الدفعة 2</th>
+        <th style="border:1px solid #475569;padding:8px;">الدفعة 3</th>
+        <th style="border:1px solid #475569;padding:8px;">الدفعة 4</th>
+        <th style="border:1px solid #475569;padding:8px;">مدفوع السكراب</th>
+        <th style="border:1px solid #475569;padding:8px;">متبقي السكراب</th>
+        <th style="border:1px solid #475569;padding:8px;">حالة السكراب</th>
+        <th style="border:1px solid #475569;padding:8px;">مطلوب التخرج الرسمي</th>
+        <th style="border:1px solid #475569;padding:8px;">مدفوع التخرج الرسمي</th>
+        <th style="border:1px solid #475569;padding:8px;">متبقي التخرج الرسمي</th>
+        <th style="border:1px solid #475569;padding:8px;">Telegram</th>
+        <th style="border:1px solid #475569;padding:8px;">ملاحظات الإدارة</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+</body>
+</html>`;
+}
+
+/**
+ * Export Supervisor Financial & Activity Center Report (Module 12) to Excel (.xls).
+ */
+export function exportFinancialActivityReportExcelXLS(params: {
+  periodLabel: string;
+  filteredPayments: StudentPayment[];
+  filteredAuditLogs: AuditLogEntry[];
+}): string {
+  const { periodLabel, filteredPayments, filteredAuditLogs } = params;
+  const escapeHtml = (str: string) =>
+    String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const paymentRows = filteredPayments
+    .map((p, idx) => {
+      const partyLabel =
+        p.eventTarget === 'official_grad' ? 'الحفلة الرسمية' : 'حفلة السكراب';
+      const instLabel = p.installmentNumber
+        ? `الدفعة ${p.installmentNumber}`
+        : p.paymentType === 'initial_deposit'
+        ? 'الدفعة الأولى (عربون)'
+        : 'دفعة مالية';
+
+      return `<tr>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${idx + 1}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;font-weight:bold;">${escapeHtml(p.studentName)}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;font-weight:bold;color:#047857;">${p.amountIQD}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${escapeHtml(instLabel)}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${escapeHtml(partyLabel)}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${escapeHtml(p.date)} ${escapeHtml(p.time || '')}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${escapeHtml(p.recordedBy)}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${escapeHtml(p.notes || '')}</td>
+      </tr>`;
+    })
+    .join('\n');
+
+  const auditRows = filteredAuditLogs
+    .map(
+      (log, idx) => `<tr>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${idx + 1}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;font-weight:bold;">${escapeHtml(log.action)}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${escapeHtml(log.performedBy)}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${escapeHtml(log.timestamp)}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${escapeHtml(log.details)}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${escapeHtml(log.reason || '-')}</td>
+      </tr>`
+    )
+    .join('\n');
+
+  return `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" dir="rtl" lang="ar">
+<head><meta charset="UTF-8" /></head>
+<body dir="rtl" style="font-family:'Cairo','Segoe UI',Tahoma,sans-serif;">
+  <table dir="rtl" style="border-collapse:collapse;width:100%;margin-bottom:24px;">
+    <thead>
+      <tr style="background-color:#0f172a;color:#ffffff;">
+        <th colspan="8" style="padding:10px;font-size:15px;">تقرير المبالغ والدفعات المضافة — الفترة: ${escapeHtml(periodLabel)}</th>
+      </tr>
+      <tr style="background-color:#1e293b;color:#ffffff;">
+        <th style="border:1px solid #475569;padding:6px;">#</th>
+        <th style="border:1px solid #475569;padding:6px;">اسم الطالب</th>
+        <th style="border:1px solid #475569;padding:6px;">المبلغ (د.ع)</th>
+        <th style="border:1px solid #475569;padding:6px;">رقم الدفعة</th>
+        <th style="border:1px solid #475569;padding:6px;">نوع الحفلة</th>
+        <th style="border:1px solid #475569;padding:6px;">التاريخ والوقت</th>
+        <th style="border:1px solid #475569;padding:6px;">أضيف بواسطة</th>
+        <th style="border:1px solid #475569;padding:6px;">الملاحظات</th>
+      </tr>
+    </thead>
+    <tbody>${paymentRows}</tbody>
+  </table>
+  <table dir="rtl" style="border-collapse:collapse;width:100%;">
+    <thead>
+      <tr style="background-color:#0f172a;color:#ffffff;">
+        <th colspan="6" style="padding:10px;font-size:15px;">سجل النشاط والتعديلات الإدارية — الفترة: ${escapeHtml(periodLabel)}</th>
+      </tr>
+      <tr style="background-color:#1e293b;color:#ffffff;">
+        <th style="border:1px solid #475569;padding:6px;">#</th>
+        <th style="border:1px solid #475569;padding:6px;">العملية</th>
+        <th style="border:1px solid #475569;padding:6px;">المنفذ</th>
+        <th style="border:1px solid #475569;padding:6px;">التاريخ والوقت</th>
+        <th style="border:1px solid #475569;padding:6px;">التفاصيل</th>
+        <th style="border:1px solid #475569;padding:6px;">السبب</th>
+      </tr>
+    </thead>
+    <tbody>${auditRows}</tbody>
+  </table>
+</body>
+</html>`;
+}
+
+
 

@@ -27,6 +27,12 @@ import {
   PaymentReceiptSubmission,
   ReceiptAiAnalysisResult,
   FinancialSettlementRecord,
+  BulkStudentParsedRow,
+  TelegramSubscriptionRecord,
+  TelegramLinkCodeRecord,
+  NotificationDeliveryLog,
+  AnnouncementAudienceType,
+  AnnouncementPublishStatus,
 } from '../types';
 import {
   DEFAULT_CONFIG,
@@ -90,7 +96,23 @@ import {
   reconcileAndImportSubmitted46Names,
   getSavedReconciliation46Report,
   Reconciliation46Report,
+  executeSmartBulkStudentImport,
 } from '../services/studentManagement';
+import {
+  TelegramAndAnnouncementsStorage,
+  normalizeAnnouncement,
+  createOrUpdateAnnouncement,
+  deleteAnnouncementRecord,
+  markAnnouncementAsReadByUser,
+  generateTelegramLinkCode,
+  linkTelegramChatToAccount,
+  updateTelegramSubscriptionStatus,
+  dispatchTelegramNotification,
+  syncAutoTelegramSubscribersFromServer,
+  verifyTelegramSubscriberSupervisorRole,
+  retryFailedTelegramNotification,
+  triggerAutomaticEventTelegramNotification,
+} from '../services/telegramAndAnnouncementsService';
 import {
   recordWebsiteVisitOncePerSession,
   subscribeToSiteAnalytics,
@@ -129,6 +151,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  onSnapshot,
   setDoc,
   updateDoc,
   writeBatch,
@@ -235,6 +258,8 @@ interface AppContextType {
     amountIQD: number;
     paymentMethod: PaymentMethod;
     paymentType?: 'initial_deposit' | 'installment' | 'final_settlement';
+    eventTarget?: PaymentEventTarget;
+    installmentNumber?: number;
     date?: string;
     receiptNumber?: string;
     notes?: string;
@@ -249,8 +274,10 @@ interface AppContextType {
     amountIQD: number;
     date: string;
     paymentMethod: PaymentMethod;
+    installmentNumber?: number;
     receiptNumber?: string;
     notes?: string;
+    reason?: string;
   }) => Promise<{
     success: boolean;
     message: string;
@@ -263,6 +290,21 @@ interface AppContextType {
     paymentId: string,
     reason: string
   ) => Promise<{ success: boolean; message: string }>;
+  executeBulkStudentImport: (
+    confirmedRows: BulkStudentParsedRow[]
+  ) => Promise<{
+    success: boolean;
+    message: string;
+    addedCount: number;
+    updatedCount: number;
+    skippedCount: number;
+    paymentsRecordedCount: number;
+    totalAddedAmountIQD: number;
+  }>;
+  updateCompleteStudentProfile: (
+    studentId: string,
+    updates: Partial<ScrubStudent>
+  ) => Promise<{ success: boolean; message: string; student?: ScrubStudent }>;
   linkStudentToAccount: (
     studentId: string,
     targetUser: {
@@ -510,6 +552,82 @@ interface AppContextType {
     reason: string;
     adminNotes?: string;
   }) => Promise<{ success: boolean; message: string }>;
+
+  // Modules 3 & 4: Three-Tier Announcements & Telegram Bot Integration
+  telegramSubscriptions: TelegramSubscriptionRecord[];
+  telegramLinkCodes: TelegramLinkCodeRecord[];
+  notificationLogs: NotificationDeliveryLog[];
+  saveThreeTierAnnouncement: (params: {
+    id?: string;
+    title: string;
+    content: string;
+    audienceType: AnnouncementAudienceType;
+    status: AnnouncementPublishStatus;
+    isImportant: boolean;
+    imageUrl?: string;
+    linkUrl?: string;
+    sendTelegramNow?: boolean;
+  }) => Promise<{
+    success: boolean;
+    message: string;
+    telegramResult?: { sentCount: number; failedCount: number; message: string };
+  }>;
+  removeThreeTierAnnouncement: (
+    announcementId: string
+  ) => Promise<{ success: boolean; message: string }>;
+  markAnnouncementAsRead: (announcementId: string) => Promise<void>;
+  createTelegramLinkCodeForUser: (params: {
+    userId: string;
+    userName: string;
+    userRole: 'student' | 'supervisor' | 'admin';
+    studentId?: string;
+    studentNumber?: number;
+  }) => Promise<TelegramLinkCodeRecord>;
+  linkTelegramAccountWithChatId: (params: {
+    chatId: string;
+    telegramUsername?: string;
+    telegramFirstName?: string;
+    userId: string;
+    userName: string;
+    userRole: 'student' | 'supervisor' | 'admin';
+    studentId?: string;
+    studentNumber?: number;
+    linkCodeUsed?: string;
+  }) => Promise<{ success: boolean; message: string }>;
+  changeTelegramSubscriptionStatus: (
+    subscriptionId: string,
+    newStatus: 'active' | 'unsubscribed' | 'blocked_by_user'
+  ) => Promise<{ success: boolean; message: string }>;
+  sendTargetedTelegramNotification: (params: {
+    title: string;
+    messageText: string;
+    targetAudience: 'all' | 'students' | 'supervisors' | 'admins' | 'individual';
+    targetStudentId?: string;
+    targetUserId?: string;
+    targetChatIdOverride?: string;
+    imageUrl?: string;
+    linkUrl?: string;
+  }) => Promise<{
+    success: boolean;
+    sentCount: number;
+    failedCount: number;
+    message: string;
+  }>;
+  syncTelegramSubscribersFromBot: () => Promise<{
+    success: boolean;
+    totalCount: number;
+    message: string;
+  }>;
+  setTelegramSubscriberVerifiedSupervisor: (
+    subscriptionId: string,
+    isVerifiedSupervisor: boolean
+  ) => Promise<{ success: boolean; message: string }>;
+  retryFailedTelegramLog: (logId: string) => Promise<{
+    success: boolean;
+    newlySentCount: number;
+    stillFailedCount: number;
+    message: string;
+  }>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -526,7 +644,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     LocalStorageManager.getPayments()
   );
   const [announcements, setAnnouncements] = useState<Announcement[]>(() =>
-    LocalStorageManager.getAnnouncements()
+    TelegramAndAnnouncementsStorage.getAnnouncements()
   );
   const [media, setMedia] = useState<MediaItem[]>(() =>
     LocalStorageManager.getMedia()
@@ -545,6 +663,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [studentPayments, setStudentPayments] = useState<StudentPayment[]>(() =>
     ScrubStudentStorage.getStudentPayments()
   );
+  const [telegramSubscriptions, setTelegramSubscriptions] = useState<
+    TelegramSubscriptionRecord[]
+  >(() => TelegramAndAnnouncementsStorage.getTelegramSubscriptions());
+  const [telegramLinkCodes, setTelegramLinkCodes] = useState<
+    TelegramLinkCodeRecord[]
+  >(() => TelegramAndAnnouncementsStorage.getTelegramLinkCodes());
+  const [notificationLogs, setNotificationLogs] = useState<
+    NotificationDeliveryLog[]
+  >(() => TelegramAndAnnouncementsStorage.getNotificationLogs());
   const [financialLinkRequests, setFinancialLinkRequests] = useState<
     FinancialLinkRequest[]
   >(() => LocalStorageManager.getFinancialLinkRequests());
@@ -2068,12 +2195,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
-  // REQUIREMENT 5: Accurate Deposit & Balance Calculations + Payment History
+  // REQUIREMENT 5 & MODULE 2: Accurate Deposit & Balance Calculations + 4 Installments + Separate Scrub/Official Graduation
   const addStudentPayment = async (params: {
     studentId: string;
     amountIQD: number;
     paymentMethod: PaymentMethod;
     paymentType?: 'initial_deposit' | 'installment' | 'final_settlement';
+    eventTarget?: PaymentEventTarget;
+    installmentNumber?: number;
     date?: string;
     receiptNumber?: string;
     notes?: string;
@@ -2099,18 +2228,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
     }
 
-    // Explicit Overpayment Validation: Never allow a payment that causes a negative balance
-    if (amount > student.remainingBalanceIQD) {
+    const eventTarget: PaymentEventTarget = params.eventTarget || 'scrub_night';
+
+    // Explicit Overpayment Validation per party type
+    if (eventTarget === 'scrub_night' && amount > student.remainingBalanceIQD) {
       return {
         success: false,
-        message: `رفض عملية الدفع الزائد: المبلغ المدخل (${amount.toLocaleString()} د.ع) أكبر من الرصيد المتبقي على الطالب (${student.remainingBalanceIQD.toLocaleString()} د.ع). الحد الأقصى المسموح به هو ${student.remainingBalanceIQD.toLocaleString()} د.ع.`,
+        message: `رفض عملية الدفع الزائد: المبلغ المدخل (${amount.toLocaleString()} د.ع) أكبر من الرصيد المتبقي لحفلة السكراب (${student.remainingBalanceIQD.toLocaleString()} د.ع). الحد الأقصى المسموح به هو ${student.remainingBalanceIQD.toLocaleString()} د.ع.`,
       };
     }
 
     const customReceipt = params.receiptNumber?.trim();
-    // Prevent duplicate receipt numbers or rapid duplicate payment entries
     const existingStudentPays = studentPayments.filter(
-      (p) => p.studentId === student.id && p.verificationStatus !== 'voided'
+      (p) =>
+        p.studentId === student.id &&
+        (p.eventTarget || 'scrub_night') === eventTarget &&
+        p.verificationStatus !== 'voided'
     );
 
     if (customReceipt) {
@@ -2151,15 +2284,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const isVerified = params.isVerified !== false;
 
     const seqCount = existingStudentPays.length + 1;
+    const resolvedInstallmentNumber =
+      params.installmentNumber && params.installmentNumber > 0
+        ? params.installmentNumber
+        : seqCount;
+
+    const prefix = eventTarget === 'official_grad' ? 'GRAD-REC' : 'SCRUB-REC';
     const receiptNumber =
       customReceipt ||
-      `SCRUB-REC-${String(student.studentNumber).padStart(3, '0')}-${seqCount}-${Math.floor(100 + Math.random() * 900)}`;
+      `${prefix}-${String(student.studentNumber).padStart(3, '0')}-${resolvedInstallmentNumber}-${Math.floor(100 + Math.random() * 900)}`;
 
     const paymentType =
       params.paymentType ||
-      (amount === student.remainingBalanceIQD
+      (eventTarget === 'scrub_night' && amount === student.remainingBalanceIQD
         ? 'final_settlement'
-        : student.verifiedPaidIQD === 0
+        : existingStudentPays.length === 0
         ? 'initial_deposit'
         : 'installment');
 
@@ -2169,6 +2308,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       studentNumber: student.studentNumber,
       studentName: student.fullName,
       linkedUserId: student.isLinkedToAccount ? student.linkedUserId : undefined,
+      eventTarget,
+      installmentNumber: resolvedInstallmentNumber,
       amountIQD: amount,
       paymentType,
       paymentMethod: params.paymentMethod,
@@ -2178,9 +2319,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       time: nowTime,
       notes:
         params.notes?.trim() ||
-        (paymentType === 'final_settlement'
-          ? 'تسديد الرصيد المتبقي بالكامل لحفلة التخرج'
-          : 'دفعة نقدية لحفلة التخرج'),
+        `الدفعة رقم (${resolvedInstallmentNumber}) — ${
+          eventTarget === 'official_grad' ? 'الحفلة الرسمية' : 'حفلة السكراب'
+        }`,
       isVerified,
       verificationStatus: isVerified ? 'verified' : 'pending',
       recordedBy: actorDisplayName,
@@ -2188,6 +2329,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       verifiedBy: isVerified ? actorDisplayName : undefined,
       verifiedAt: isVerified ? nowIso : undefined,
       createdAt: nowIso,
+      updatedAt: nowIso,
     };
 
     const updatedPayments = [newPayment, ...studentPayments];
@@ -2224,13 +2366,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
+    const partyLabel =
+      eventTarget === 'official_grad' ? 'الحفلة الرسمية' : 'حفلة السكراب';
+
     await recordSystemAuditLog({
       action: isVerified
-        ? 'تسجيل وتوثيق دفعة مالية لطالب'
-        : 'تسجيل دفعة مالية قيد التدقيق',
+        ? `تسجيل وتوثيق دفعة مالية (${partyLabel} — الدفعة ${resolvedInstallmentNumber})`
+        : `تسجيل دفعة مالية قيد التدقيق (${partyLabel})`,
       performedBy: actorDisplayName,
-      details: `تم تسجيل مبلغ ${amount.toLocaleString()} د.ع للطالب رقم (${student.studentNumber}) "${student.fullName}" بوصل رقم (${receiptNumber}). إجمالي المدفوع الموثق الآن: ${updatedStudent.verifiedPaidIQD.toLocaleString()} د.ع، المتبقي: ${updatedStudent.remainingBalanceIQD.toLocaleString()} د.ع.`,
+      actorUid: auth.currentUser?.uid,
+      details: `تم تسجيل مبلغ ${amount.toLocaleString()} د.ع للطالب رقم (${student.studentNumber}) "${student.fullName}" (${partyLabel} - الدفعة ${resolvedInstallmentNumber}) بوصل رقم (${receiptNumber}). إجمالي المدفوع الآن: ${
+        eventTarget === 'official_grad'
+          ? (updatedStudent.officialGradPaidIQD || 0).toLocaleString()
+          : updatedStudent.verifiedPaidIQD.toLocaleString()
+      } د.ع، المتبقي: ${
+        eventTarget === 'official_grad'
+          ? (updatedStudent.officialGradRemainingIQD || 0).toLocaleString()
+          : updatedStudent.remainingBalanceIQD.toLocaleString()
+      } د.ع.`,
       affectedCount: 1,
+      amountIQD: amount,
+      eventTarget,
+      studentId: student.id,
+      studentName: student.fullName,
+      operationCategory: 'payment_added',
       entityType: 'student_payment',
     });
     setAuditLogs(LocalStorageManager.getAuditLogs());
@@ -2239,7 +2398,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await sendAppNotification({
         title: isVerified ? 'إضافة إيصال مالي جديد لحسابك' : 'تسجيل دفعة قيد المراجعة',
         message: isVerified
-          ? `تم إصدار وتوثيق الإيصال رقم (${receiptNumber}) بمبلغ ${amount.toLocaleString()} د.ع في سجلك المالي. المتبقي الآن: ${updatedStudent.remainingBalanceIQD.toLocaleString()} د.ع.`
+          ? `تم إصدار وتوثيق الإيصال رقم (${receiptNumber}) بمبلغ ${amount.toLocaleString()} د.ع (${partyLabel}) في سجلك المالي. المتبقي الآن: ${updatedStudent.remainingBalanceIQD.toLocaleString()} د.ع.`
           : `تم تسجيل دفعة بمبلغ ${amount.toLocaleString()} د.ع وهي الآن قيد التدقيق من فريق التنظيم.`,
         type: isVerified ? 'receipt_added' : 'payment_status',
         targetAudience: 'user',
@@ -2248,9 +2407,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     }
 
+    // Automatic Telegram notification to the student if linked
+    if (
+      isVerified &&
+      (student.telegramChatId ||
+        telegramSubscriptions.some(
+          (sub) => sub.studentId === student.id && sub.status === 'active'
+        ))
+    ) {
+      const tgMsg =
+        `💳 <b>إشعار تسجيل دفعة مالية جديدة</b>\n\n` +
+        `👤 الطالب: <b>${student.fullName}</b>\n` +
+        `🎉 الفعالية: ${partyLabel}\n` +
+        `🔢 رقم الدفعة: الدفعة ${resolvedInstallmentNumber}\n` +
+        `💰 المبلغ المسجل: <b>${amount.toLocaleString()} د.ع</b>\n` +
+        `🧾 رقم الوصل: <code>${receiptNumber}</code>\n` +
+        `✅ إجمالي المدفوع: <b>${
+          eventTarget === 'official_grad'
+            ? (updatedStudent.officialGradPaidIQD || 0).toLocaleString()
+            : updatedStudent.verifiedPaidIQD.toLocaleString()
+        } د.ع</b>\n` +
+        `⏳ المتبقي: <b>${
+          eventTarget === 'official_grad'
+            ? (updatedStudent.officialGradRemainingIQD || 0).toLocaleString()
+            : updatedStudent.remainingBalanceIQD.toLocaleString()
+        } د.ع</b>`;
+
+      dispatchTelegramNotification({
+        title: `إيصال دفعة مالية — ${student.fullName}`,
+        messageText: tgMsg,
+        targetAudience: 'individual',
+        targetStudentId: student.id,
+        targetChatIdOverride: student.telegramChatId,
+        sentBy: actorDisplayName,
+        sentByUid: auth.currentUser?.uid,
+        subscriptions: telegramSubscriptions,
+        idempotencyKey: `pay-tg-${newPayment.id}`,
+      })
+        .then((res) => {
+          setNotificationLogs(TelegramAndAnnouncementsStorage.getNotificationLogs());
+          if (res.blockedChatIds.length > 0) {
+            // Update blocked status if needed
+          }
+        })
+        .catch(() => {});
+    }
+
     return {
       success: true,
-      message: `تم تسجيل الدفعة بمبلغ ${amount.toLocaleString()} د.ع وإصدار الوصل (${receiptNumber}). الرصيد المتبقي الآن: ${updatedStudent.remainingBalanceIQD.toLocaleString()} د.ع.`,
+      message: `تم تسجيل الدفعة (${partyLabel} - الدفعة ${resolvedInstallmentNumber}) بمبلغ ${amount.toLocaleString()} د.ع وإصدار الوصل (${receiptNumber}). الرصيد المتبقي الآن: ${updatedStudent.remainingBalanceIQD.toLocaleString()} د.ع.`,
       payment: newPayment,
     };
   };
@@ -2378,11 +2583,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const nowIso = new Date().toISOString();
+    const cleanReason = reason.trim() || 'تعديل إداري';
     const voidedPay: StudentPayment = {
       ...targetPay,
       isVerified: false,
       verificationStatus: 'voided',
-      notes: `${targetPay.notes ? targetPay.notes + ' • ' : ''}[ملغى: ${reason.trim() || 'تعديل إداري'}]`,
+      voidReason: cleanReason,
+      voidedBy: actorDisplayName,
+      voidedAt: nowIso,
+      notes: `${targetPay.notes ? targetPay.notes + ' • ' : ''}[ملغى: ${cleanReason}]`,
       updatedAt: nowIso,
     };
 
@@ -2420,9 +2629,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     await recordSystemAuditLog({
-      action: 'إلغاء سند دفع (مع حفظ الأثر المالي للتدقيق)',
+      action: 'إلغاء/حذف سند دفع (مع حفظ الأثر المالي للتدقيق)',
       performedBy: actorDisplayName,
-      details: `تم إلغاء الوصل (${targetPay.receiptNumber}) بقيمة ${targetPay.amountIQD.toLocaleString()} د.ع للطالب "${student.fullName}". السبب: ${reason || 'غير محدد'}. الرصيد المتبقي بعد التعديل: ${updatedStudent.remainingBalanceIQD.toLocaleString()} د.ع.`,
+      actorUid: auth.currentUser?.uid,
+      reason: cleanReason,
+      eventTarget: targetPay.eventTarget || 'scrub_night',
+      amountIQD: targetPay.amountIQD,
+      studentId: student.id,
+      studentName: student.fullName,
+      operationCategory: 'payment_deleted',
+      details: `تم إلغاء الوصل (${targetPay.receiptNumber}) بقيمة ${targetPay.amountIQD.toLocaleString()} د.ع للطالب "${student.fullName}". السبب: ${cleanReason}. الرصيد المتبقي بعد التعديل: ${updatedStudent.remainingBalanceIQD.toLocaleString()} د.ع.`,
       affectedCount: 1,
       entityType: 'student_payment',
     });
@@ -2659,8 +2875,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     amountIQD: number;
     date: string;
     paymentMethod: PaymentMethod;
+    installmentNumber?: number;
     receiptNumber?: string;
     notes?: string;
+    reason?: string;
   }) => {
     if (!canManageFinances) {
       return {
@@ -2687,18 +2905,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
     }
 
+    const payTarget = targetPay.eventTarget || 'scrub_night';
     const otherVerifiedSum = studentPayments
       .filter(
         (p) =>
           p.studentId === student.id &&
+          (p.eventTarget || 'scrub_night') === payTarget &&
           p.id !== targetPay.id &&
           p.isVerified &&
           p.verificationStatus !== 'voided'
       )
       .reduce((sum, p) => sum + (Number(p.amountIQD) || 0), 0);
 
-    const totalFee = student.totalFeeIQD > 0 ? student.totalFeeIQD : 35000;
-    if (otherVerifiedSum + newAmount > totalFee) {
+    const totalFee =
+      payTarget === 'official_grad'
+        ? student.officialGradTotalFeeIQD || 50000
+        : student.totalFeeIQD > 0
+        ? student.totalFeeIQD
+        : 35000;
+
+    if (payTarget === 'scrub_night' && otherVerifiedSum + newAmount > totalFee) {
       const maxAllowed = Math.max(0, totalFee - otherVerifiedSum);
       return {
         success: false,
@@ -2710,14 +2936,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const oldAmount = targetPay.amountIQD;
     const oldDate = targetPay.date;
     const oldNotes = targetPay.notes || '';
+    const newDate = params.date.trim() || targetPay.date;
+    const newNotes =
+      params.notes !== undefined ? params.notes.trim() : targetPay.notes;
+
+    const historyEntry = {
+      editedAt: nowIso,
+      editedBy: actorDisplayName,
+      editedByUid: auth.currentUser?.uid,
+      previousAmountIQD: oldAmount,
+      newAmountIQD: newAmount,
+      previousDate: oldDate,
+      newDate,
+      previousNotes: oldNotes,
+      newNotes,
+      reason: params.reason?.trim() || 'تحديث بيانات الدفعة',
+    };
 
     const updatedPay: StudentPayment = {
       ...targetPay,
       amountIQD: newAmount,
-      date: params.date.trim() || targetPay.date,
+      date: newDate,
       paymentMethod: params.paymentMethod,
+      installmentNumber: params.installmentNumber ?? targetPay.installmentNumber,
       receiptNumber: params.receiptNumber?.trim() || targetPay.receiptNumber,
-      notes: params.notes !== undefined ? params.notes.trim() : targetPay.notes,
+      notes: newNotes,
+      editHistory: [...(targetPay.editHistory || []), historyEntry],
       updatedAt: nowIso,
     };
 
@@ -2757,6 +3001,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await recordSystemAuditLog({
       action: 'تعديل دفعة مالية لطالب (سجل التعديلات)',
       performedBy: actorDisplayName,
+      actorUid: auth.currentUser?.uid,
+      reason: params.reason?.trim() || 'تعديل بيانات الدفعة',
+      eventTarget: payTarget,
+      amountIQD: newAmount,
+      studentId: student.id,
+      studentName: student.fullName,
+      operationCategory: 'payment_edited',
       details: `تم تعديل الوصل (${updatedPay.receiptNumber}) للطالب رقم (${student.studentNumber}) "${student.fullName}": المبلغ من ${oldAmount.toLocaleString()} د.ع إلى ${newAmount.toLocaleString()} د.ع | التاريخ من (${oldDate}) إلى (${updatedPay.date})${oldNotes !== (updatedPay.notes || '') ? ` | تحديث الملاحظة` : ''}. إجمالي المدفوع الآن: ${updatedStudent.verifiedPaidIQD.toLocaleString()} د.ع، المتبقي: ${updatedStudent.remainingBalanceIQD.toLocaleString()} د.ع.`,
       affectedCount: 1,
       entityType: 'student_payment',
@@ -3321,6 +3572,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       entityType: 'config',
     });
     setAuditLogs(LocalStorageManager.getAuditLogs());
+
+    // Automatic notification when party info or site banner is updated
+    const isPartyInfoChanged =
+      updates.scrubVenue !== undefined ||
+      updates.scrubPartyDate !== undefined ||
+      updates.scrubPartyDateDisplay !== undefined ||
+      updates.countdownDate !== undefined;
+    triggerAutomaticEventTelegramNotification({
+      eventType: isPartyInfoChanged ? 'party_info_update' : 'important_site_update',
+      title: isPartyInfoChanged
+        ? 'تحديث رسمي في معلومات وموعد الحفل'
+        : 'تحديث جديد في منصة تخرج دفعة التمريض 2027',
+      bodyText: isPartyInfoChanged
+        ? `تم تحديث تفاصيل الحفل في الموقع الرسمي:\n📍 الموقع: ${newConfig.scrubVenue || 'مسرح تفاحة المصور — بغداد'}\n⏰ الموعد: ${newConfig.scrubPartyDateDisplay || newConfig.countdownDate || '12/12/2026'}`
+        : `تم تحديث إعدادات وتنبيهات الموقع الرسمي لدفعة التمريض 2027.`,
+      dedupKey: `${new Date().toISOString().slice(0, 13)}-${isPartyInfoChanged ? 'party' : 'site'}`,
+      actorName: actorDisplayName,
+      actorUid: firebaseUser?.uid,
+      subscriptions: telegramSubscriptions,
+    })
+      .then(() => {
+        setNotificationLogs(TelegramAndAnnouncementsStorage.getNotificationLogs());
+      })
+      .catch(() => {});
   };
 
   const addGraduateManually = (newGrad: Graduate) => {
@@ -5456,6 +5731,457 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
+  // =========================================================================
+  // MODULE 1 & MODULE 9: SMART BULK STUDENT IMPORT EXECUTION
+  // =========================================================================
+  const executeBulkStudentImport = async (
+    confirmedRows: BulkStudentParsedRow[]
+  ) => {
+    if (!canManageFinances && !isSuperAdmin) {
+      return {
+        success: false,
+        message: 'غير مصرح لك بتنفيذ الإضافة الجماعية للطلاب.',
+        addedCount: 0,
+        updatedCount: 0,
+        skippedCount: 0,
+        paymentsRecordedCount: 0,
+        totalAddedAmountIQD: 0,
+      };
+    }
+
+    const res = await executeSmartBulkStudentImport({
+      confirmedRows,
+      existingStudents: scrubStudents,
+      existingPayments: studentPayments,
+      actorName: actorDisplayName,
+      actorUid: firebaseUser?.uid,
+    });
+
+    setScrubStudents(res.students);
+    setStudentPayments(res.studentPayments);
+    setAuditLogs(LocalStorageManager.getAuditLogs());
+
+    return {
+      success: res.success,
+      message: res.message,
+      addedCount: res.addedCount,
+      updatedCount: res.updatedCount,
+      skippedCount: res.skippedCount,
+      paymentsRecordedCount: res.paymentsRecordedCount,
+      totalAddedAmountIQD: res.totalAddedAmountIQD,
+    };
+  };
+
+  // =========================================================================
+  // MODULE 11: COMPLETE STUDENT PROFILE UPDATE
+  // =========================================================================
+  const updateCompleteStudentProfile = async (
+    studentId: string,
+    updates: Partial<ScrubStudent>
+  ): Promise<{ success: boolean; message: string; student?: ScrubStudent }> => {
+    if (!canManageFinances && !isSuperAdmin && !isModerator) {
+      return {
+        success: false,
+        message: 'غير مصرح لك بتعديل الملف الشامل للطالب.',
+      };
+    }
+
+    const existing = scrubStudents.find((s) => s.id === studentId);
+    if (!existing) {
+      return { success: false, message: 'سجل الطالب غير موجود.' };
+    }
+
+    const newFullName =
+      updates.fullName !== undefined ? updates.fullName.trim() : existing.fullName;
+    if (!newFullName || newFullName.length < 2) {
+      return { success: false, message: 'اسم الطالب غير صالح.' };
+    }
+
+    const normName = normalizeArabicName(newFullName);
+    const conflict = scrubStudents.find(
+      (s) =>
+        s.id !== studentId &&
+        s.status === 'active' &&
+        normalizeArabicName(s.fullName) === normName
+    );
+    if (conflict) {
+      return {
+        success: false,
+        message: `يوجد طالب آخر بنفس الاسم الكامل "${conflict.fullName}" برقم (#${conflict.studentNumber}).`,
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const mergedStudent = recalculateStudentFinancials(
+      {
+        ...existing,
+        ...updates,
+        id: existing.id,
+        studentNumber: existing.studentNumber,
+        fullName: newFullName,
+        normalizedName: normName,
+        updatedAt: nowIso,
+      },
+      studentPayments
+    );
+
+    setScrubStudents((prev) => {
+      const next = prev.map((s) => (s.id === studentId ? mergedStudent : s));
+      ScrubStudentStorage.saveStudents(next);
+      return next;
+    });
+    syncLinkedGraduateBalance(mergedStudent);
+
+    if (auth.currentUser) {
+      try {
+        const cleanStu = Object.fromEntries(
+          Object.entries(mergedStudent).filter(([_, v]) => v !== undefined)
+        );
+        await setDoc(doc(db, 'scrub_students', studentId), cleanStu, {
+          merge: true,
+        });
+      } catch (e) {
+        console.warn('Firestore updateCompleteStudentProfile notice:', e);
+      }
+    }
+
+    await recordSystemAuditLog({
+      action: 'تحديث الملف الشامل للطالب (بيانات الطلاب)',
+      performedBy: actorDisplayName,
+      actorUid: firebaseUser?.uid,
+      studentId: mergedStudent.id,
+      studentName: mergedStudent.fullName,
+      operationCategory: 'student_edited',
+      details: `تم تحديث بيانات الملف الشامل للطالب رقم (#${mergedStudent.studentNumber}) "${mergedStudent.fullName}" (الشعبة: ${mergedStudent.section || '-'} | الوشاح: ${mergedStudent.sashText || '-'}).`,
+      affectedCount: 1,
+      entityType: 'scrub_student',
+    });
+    setAuditLogs(LocalStorageManager.getAuditLogs());
+
+    return {
+      success: true,
+      message: `تم حفظ تحديثات الملف الشامل للطالب «${mergedStudent.fullName}» بنجاح.`,
+      student: mergedStudent,
+    };
+  };
+
+  // =========================================================================
+  // MODULES 3 & 4: THREE-TIER ANNOUNCEMENTS & TELEGRAM BOT INTEGRATION
+  // =========================================================================
+
+  // Real-time listeners for announcements, telegram_subscriptions, and notification_logs
+  useEffect(() => {
+    const unsubAnn = onSnapshot(
+      collection(db, 'announcements'),
+      (snap) => {
+        if (snap.empty) return;
+        const remoteAnns = snap.docs.map((d) =>
+          normalizeAnnouncement({ ...(d.data() as any), id: d.id })
+        );
+        setAnnouncements((prev) => {
+          const map = new Map<string, Announcement>();
+          prev.forEach((a) => map.set(a.id, a));
+          remoteAnns.forEach((a) => map.set(a.id, a));
+          const merged = Array.from(map.values()).sort((a, b) =>
+            (b.createdAt || b.date || b.publishedAt || '').localeCompare(
+              a.createdAt || a.date || a.publishedAt || ''
+            )
+          );
+          TelegramAndAnnouncementsStorage.saveAnnouncements(merged);
+          return merged;
+        });
+      },
+      () => {}
+    );
+
+    let unsubSubs = () => {};
+    let unsubLogs = () => {};
+
+    if (auth.currentUser) {
+      unsubSubs = onSnapshot(
+        collection(db, 'telegram_subscriptions'),
+        (snap) => {
+          if (snap.empty) return;
+          const subs = snap.docs.map(
+            (d) => ({ ...(d.data() as any), id: d.id } as TelegramSubscriptionRecord)
+          );
+          setTelegramSubscriptions(subs);
+          TelegramAndAnnouncementsStorage.saveTelegramSubscriptions(subs);
+        },
+        () => {}
+      );
+
+      if (isAdmin || isSuperAdmin || isModerator) {
+        unsubLogs = onSnapshot(
+          collection(db, 'notification_logs'),
+          (snap) => {
+            if (snap.empty) return;
+            const logs = snap.docs
+              .map(
+                (d) => ({ ...(d.data() as any), id: d.id } as NotificationDeliveryLog)
+              )
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+            setNotificationLogs(logs);
+            TelegramAndAnnouncementsStorage.saveNotificationLogs(logs);
+          },
+          () => {}
+        );
+      }
+    }
+
+    return () => {
+      unsubAnn();
+      unsubSubs();
+      unsubLogs();
+    };
+  }, [firebaseUser?.uid, isAdmin, isSuperAdmin, isModerator]);
+
+  const saveThreeTierAnnouncement = async (params: {
+    id?: string;
+    title: string;
+    content: string;
+    audienceType: AnnouncementAudienceType;
+    status: AnnouncementPublishStatus;
+    isImportant: boolean;
+    imageUrl?: string;
+    linkUrl?: string;
+    sendTelegramNow?: boolean;
+  }) => {
+    if (!canManageContent && !isSuperAdmin && !isAdmin && !isModerator) {
+      return {
+        success: false,
+        message: 'غير مصرح لك بنشر أو تعديل الإعلانات.',
+      };
+    }
+
+    const res = await createOrUpdateAnnouncement({
+      ...params,
+      publisherName: actorDisplayName,
+      publisherUid: firebaseUser?.uid,
+      existingAnnouncements: announcements,
+      telegramSubscriptions,
+    });
+
+    setAnnouncements(res.updatedList);
+    setTelegramSubscriptions(TelegramAndAnnouncementsStorage.getTelegramSubscriptions());
+    setNotificationLogs(TelegramAndAnnouncementsStorage.getNotificationLogs());
+    setAuditLogs(LocalStorageManager.getAuditLogs());
+
+    return {
+      success: true,
+      message:
+        params.status === 'draft'
+          ? `تم حفظ الإعلان «${res.announcement.title}» كمسودة.`
+          : params.status === 'archived'
+          ? `تم أرشفة الإعلان «${res.announcement.title}».`
+          : `تم نشر الإعلان «${res.announcement.title}» بنجاح!`,
+      telegramResult: res.telegramResult,
+    };
+  };
+
+  const removeThreeTierAnnouncement = async (announcementId: string) => {
+    if (!canManageContent && !isSuperAdmin && !isAdmin) {
+      return {
+        success: false,
+        message: 'غير مصرح لك بحذف الإعلانات.',
+      };
+    }
+
+    const updated = await deleteAnnouncementRecord({
+      announcementId,
+      actorName: actorDisplayName,
+      actorUid: firebaseUser?.uid,
+      existingAnnouncements: announcements,
+    });
+
+    setAnnouncements(updated);
+    setAuditLogs(LocalStorageManager.getAuditLogs());
+    return {
+      success: true,
+      message: 'تم حذف الإعلان بنجاح.',
+    };
+  };
+
+  const markAnnouncementAsRead = async (announcementId: string) => {
+    const uid = firebaseUser?.uid || currentUser?.id;
+    if (!uid) return;
+    const updated = await markAnnouncementAsReadByUser({
+      announcementId,
+      userId: uid,
+      existingAnnouncements: announcements,
+    });
+    setAnnouncements(updated);
+  };
+
+  const createTelegramLinkCodeForUser = async (params: {
+    userId: string;
+    userName: string;
+    userRole: 'student' | 'supervisor' | 'admin';
+    studentId?: string;
+    studentNumber?: number;
+  }) => {
+    const res = await generateTelegramLinkCode({
+      ...params,
+      existingCodes: telegramLinkCodes,
+    });
+    setTelegramLinkCodes(res.updatedCodes);
+    return res.codeRecord;
+  };
+
+  const linkTelegramAccountWithChatId = async (params: {
+    chatId: string;
+    telegramUsername?: string;
+    telegramFirstName?: string;
+    userId: string;
+    userName: string;
+    userRole: 'student' | 'supervisor' | 'admin';
+    studentId?: string;
+    studentNumber?: number;
+    linkCodeUsed?: string;
+  }) => {
+    if (!params.chatId || !/^-?\d{5,15}$/.test(params.chatId.trim())) {
+      return {
+        success: false,
+        message:
+          'معرف المحادثة (Chat ID) غير صالح. يجب أن يتكون من أرقام فقط (مثال: 123456789) كما يظهر لك عند إرسال /start للبوت.',
+      };
+    }
+
+    const res = await linkTelegramChatToAccount({
+      ...params,
+      existingSubscriptions: telegramSubscriptions,
+      existingCodes: telegramLinkCodes,
+      existingStudents: scrubStudents,
+      actorName: actorDisplayName,
+    });
+
+    setTelegramSubscriptions(res.updatedSubscriptions);
+    setTelegramLinkCodes(res.updatedCodes);
+    setScrubStudents(res.updatedStudents);
+    ScrubStudentStorage.saveStudents(res.updatedStudents);
+    setAuditLogs(LocalStorageManager.getAuditLogs());
+
+    return {
+      success: true,
+      message: `تم ربط حساب Telegram (Chat ID: ${params.chatId.trim()}) بنجاح وتفعيل استلام الإشعارات الفورية!`,
+    };
+  };
+
+  const changeTelegramSubscriptionStatus = async (
+    subscriptionId: string,
+    newStatus: 'active' | 'unsubscribed' | 'blocked_by_user'
+  ) => {
+    const res = await updateTelegramSubscriptionStatus({
+      subscriptionId,
+      newStatus,
+      existingSubscriptions: telegramSubscriptions,
+      existingStudents: scrubStudents,
+      actorName: actorDisplayName,
+    });
+
+    setTelegramSubscriptions(res.updatedSubscriptions);
+    setScrubStudents(res.updatedStudents);
+    ScrubStudentStorage.saveStudents(res.updatedStudents);
+    setAuditLogs(LocalStorageManager.getAuditLogs());
+
+    return {
+      success: true,
+      message:
+        newStatus === 'active'
+          ? 'تم تفعيل اشتراك إشعارات Telegram بنجاح.'
+          : 'تم إيقاف اشتراك إشعارات Telegram.',
+    };
+  };
+
+  const sendTargetedTelegramNotification = async (params: {
+    title: string;
+    messageText: string;
+    targetAudience: 'all' | 'students' | 'supervisors' | 'admins' | 'individual';
+    targetStudentId?: string;
+    targetUserId?: string;
+    targetChatIdOverride?: string;
+    imageUrl?: string;
+    linkUrl?: string;
+  }) => {
+    const syncedSubs = await syncAutoTelegramSubscribersFromServer({
+      existingSubscriptions: telegramSubscriptions,
+    });
+    setTelegramSubscriptions(syncedSubs);
+
+    const res = await dispatchTelegramNotification({
+      ...params,
+      sentBy: actorDisplayName,
+      sentByUid: firebaseUser?.uid,
+      subscriptions: syncedSubs,
+    });
+    setNotificationLogs(TelegramAndAnnouncementsStorage.getNotificationLogs());
+    return {
+      success: res.success,
+      sentCount: res.sentCount,
+      failedCount: res.failedCount,
+      message: res.message,
+    };
+  };
+
+  const syncTelegramSubscribersFromBot = async () => {
+    const beforeCount = telegramSubscriptions.length;
+    const synced = await syncAutoTelegramSubscribersFromServer({
+      existingSubscriptions: telegramSubscriptions,
+    });
+    setTelegramSubscriptions(synced);
+    const addedCount = Math.max(0, synced.length - beforeCount);
+    return {
+      success: true,
+      totalCount: synced.length,
+      message:
+        addedCount > 0
+          ? `تمت مزامنة (${addedCount}) مشترك جديد قام بالضغط على Start في البوت تلقائياً! إجمالي المشتركين الآن: (${synced.length}).`
+          : `جميع المشتركين محدثون بالكامل (إجمالي المشتركين: ${synced.length}).`,
+    };
+  };
+
+  const setTelegramSubscriberVerifiedSupervisor = async (
+    subscriptionId: string,
+    isVerifiedSupervisor: boolean
+  ) => {
+    if (!isSuperAdmin && !isAdmin) {
+      return {
+        success: false,
+        message: 'اعتماد صلاحية المشرفين متاح لمدير النظام فقط.',
+      };
+    }
+    const updated = await verifyTelegramSubscriberSupervisorRole({
+      subscriptionId,
+      isVerifiedSupervisor,
+      existingSubscriptions: telegramSubscriptions,
+      actorName: actorDisplayName,
+    });
+    setTelegramSubscriptions(updated);
+    setAuditLogs(LocalStorageManager.getAuditLogs());
+    return {
+      success: true,
+      message: isVerifiedSupervisor
+        ? 'تم اعتماد المشترك كمشرف موثق بنجاح (سيستلم إشعارات المشرفين).'
+        : 'تم تحويل فئة المشترك إلى طالب (لن يستلم إشعارات المشرفين الداخلية).',
+    };
+  };
+
+  const retryFailedTelegramLog = async (logId: string) => {
+    const res = await retryFailedTelegramNotification({
+      logId,
+      existingLogs: notificationLogs,
+      actorName: actorDisplayName,
+    });
+    setNotificationLogs(res.updatedLogs);
+    setAuditLogs(LocalStorageManager.getAuditLogs());
+    return {
+      success: res.success,
+      newlySentCount: res.newlySentCount,
+      stillFailedCount: res.stillFailedCount,
+      message: res.message,
+    };
+  };
+
   return (
     <AppContext.Provider
       value={{
@@ -5494,6 +6220,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         editStudentPayment,
         verifyStudentPayment,
         voidStudentPayment,
+        executeBulkStudentImport,
+        updateCompleteStudentProfile,
         linkStudentToAccount,
         unlinkStudentFromAccount,
         resolveStudentReviewFlag,
@@ -5567,6 +6295,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         reanalyzeSuperQiReceipt,
         financialSettlements,
         applyStudentFinancialAdjustment,
+        telegramSubscriptions,
+        telegramLinkCodes,
+        notificationLogs,
+        saveThreeTierAnnouncement,
+        removeThreeTierAnnouncement,
+        markAnnouncementAsRead,
+        createTelegramLinkCodeForUser,
+        linkTelegramAccountWithChatId,
+        changeTelegramSubscriptionStatus,
+        sendTargetedTelegramNotification,
+        syncTelegramSubscribersFromBot,
+        setTelegramSubscriberVerifiedSupervisor,
+        retryFailedTelegramLog,
       }}
     >
       {children}

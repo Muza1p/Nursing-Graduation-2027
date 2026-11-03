@@ -2,12 +2,14 @@
 
 @layer base {
   :root {
-    --color-obsidian: #10151C;
-    --color-navy: #142638;
-    --color-clinical-blue: #1C354A;
-    --color-turquoise: #35D6C5;
+    --color-obsidian: #050B16;
+    --color-navy: #091326;
+    --color-clinical-blue: #0E1D38;
+    --color-turquoise: #2BC0B4;
     --color-soft-mint: #A6F0DF;
-    --color-gold: #D6B777;
+    --color-gold: #D4AF37;
+    --color-gold-light: #E5C365;
+    --color-gold-dark: #B38728;
     --color-white: #FFFFFF;
     --color-medical-gray: #E8EEF2;
     --color-emergency: #E85D65;
@@ -16,77 +18,106 @@
 
   body {
     font-family: 'Cairo', 'IBM Plex Sans Arabic', 'Tajawal', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    background-color: #10151C;
+    background-color: #050B16;
     background-image:
-      radial-gradient(ellipse 80% 50% at 50% -10%, rgba(28, 53, 74, 0.55), transparent 70%),
-      radial-gradient(circle at 85% 20%, rgba(53, 214, 197, 0.08), transparent 45%),
-      radial-gradient(circle at 15% 75%, rgba(166, 240, 223, 0.05), transparent 50%),
-      linear-gradient(180deg, #10151C 0%, #142638 50%, #10151C 100%);
+      radial-gradient(ellipse 85% 50% at 50% -10%, rgba(212, 175, 55, 0.14), transparent 70%),
+      radial-gradient(circle at 85% 22%, rgba(43, 192, 180, 0.09), transparent 45%),
+      radial-gradient(circle at 15% 75%, rgba(212, 175, 55, 0.08), transparent 50%),
+      linear-gradient(180deg, #050B16 0%, #091326 48%, #0E1D38 78%, #050B16 100%);
     background-attachment: fixed;
     color: #FFFFFF;
     overflow-x: hidden;
   }
 }
 
-/* Fine clinical medical grid background + subtle cross pattern */
+/* Fine luxury medical grid background */
 .clinical-grid-bg {
   background-image:
-    linear-gradient(to right, rgba(53, 214, 197, 0.04) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(53, 214, 197, 0.04) 1px, transparent 1px);
-  background-size: 32px 32px;
+    linear-gradient(to right, rgba(212, 175, 55, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(43, 192, 180, 0.035) 1px, transparent 1px);
+  background-size: 36px 36px;
 }
 
 .clinical-grid-indigo {
   background-image:
-    linear-gradient(to right, rgba(166, 240, 223, 0.045) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(166, 240, 223, 0.045) 1px, transparent 1px);
+    linear-gradient(to right, rgba(229, 195, 101, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(229, 195, 101, 0.045) 1px, transparent 1px);
   background-size: 28px 28px;
 }
 
-/* Refined Glass-Effect Medical Cards */
+/* Luxury Midnight Navy & Metallic Champagne Gold Cards */
 .glass-panel {
-  background: linear-gradient(145deg, rgba(20, 38, 56, 0.84) 0%, rgba(16, 21, 28, 0.88) 100%);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(232, 238, 242, 0.1);
-  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.45);
+  background: linear-gradient(155deg, rgba(14, 29, 56, 0.92) 0%, rgba(7, 15, 30, 0.96) 100%);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(212, 175, 55, 0.32);
+  box-shadow:
+    0 16px 40px -10px rgba(0, 0, 0, 0.75),
+    0 0 24px -6px rgba(212, 175, 55, 0.14),
+    inset 0 1px 0 0 rgba(229, 195, 101, 0.22);
 }
 
 .glass-panel-gold {
-  background: linear-gradient(145deg, rgba(28, 34, 42, 0.86) 0%, rgba(16, 21, 28, 0.9) 100%);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(214, 183, 119, 0.32);
-  box-shadow: 0 12px 36px -8px rgba(214, 183, 119, 0.14);
+  background: linear-gradient(155deg, rgba(16, 31, 58, 0.94) 0%, rgba(6, 12, 24, 0.97) 100%);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1.5px solid rgba(212, 175, 55, 0.55);
+  box-shadow:
+    0 18px 46px -8px rgba(0, 0, 0, 0.8),
+    0 0 32px -6px rgba(212, 175, 55, 0.25),
+    inset 0 1px 0 0 rgba(243, 220, 139, 0.35);
 }
 
 .glass-panel-turquoise {
-  background: linear-gradient(145deg, rgba(20, 38, 56, 0.88) 0%, rgba(28, 53, 74, 0.78) 100%);
+  background: linear-gradient(155deg, rgba(12, 27, 50, 0.92) 0%, rgba(8, 18, 34, 0.96) 100%);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(53, 214, 197, 0.32);
-  box-shadow: 0 12px 36px -8px rgba(53, 214, 197, 0.16);
+  border: 1px solid rgba(43, 192, 180, 0.4);
+  box-shadow:
+    0 14px 38px -8px rgba(0, 0, 0, 0.7),
+    0 0 26px -6px rgba(43, 192, 180, 0.18);
 }
 
 .glass-panel-indigo {
-  background: linear-gradient(145deg, rgba(28, 53, 74, 0.86) 0%, rgba(20, 38, 56, 0.9) 100%);
+  background: linear-gradient(155deg, rgba(14, 29, 56, 0.92) 0%, rgba(9, 19, 38, 0.95) 100%);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(166, 240, 223, 0.28);
-  box-shadow: 0 12px 36px -8px rgba(53, 214, 197, 0.14);
+  border: 1px solid rgba(212, 175, 55, 0.35);
+  box-shadow: 0 14px 36px -8px rgba(212, 175, 55, 0.16);
 }
 
-/* Subtle medical luminescence glows */
+/* Luxury Metallic Champagne Gold Button & Text Utilities */
+.luxury-gold-gradient {
+  background: linear-gradient(180deg, #F3DC8B 0%, #D4AF37 52%, #AA7C1E 100%);
+  color: #050B16;
+}
+
+.luxury-gold-text {
+  background: linear-gradient(180deg, #FFF0B8 0%, #E5C365 45%, #C6972C 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.luxury-card-frame {
+  background: linear-gradient(180deg, rgba(12, 25, 48, 0.95) 0%, rgba(6, 13, 26, 0.98) 100%);
+  border: 1.5px solid rgba(212, 175, 55, 0.55);
+  box-shadow:
+    0 16px 44px rgba(0, 0, 0, 0.8),
+    0 0 28px rgba(212, 175, 55, 0.18),
+    inset 0 0 18px rgba(212, 175, 55, 0.08);
+}
+
+/* Subtle luminescence glows */
 .glow-turquoise {
-  box-shadow: 0 0 38px -8px rgba(53, 214, 197, 0.36);
+  box-shadow: 0 0 38px -8px rgba(43, 192, 180, 0.36);
 }
 
 .glow-gold {
-  box-shadow: 0 0 38px -8px rgba(214, 183, 119, 0.34);
+  box-shadow: 0 0 42px -6px rgba(212, 175, 55, 0.42);
 }
 
 .glow-indigo {
-  box-shadow: 0 0 38px -8px rgba(28, 53, 74, 0.65);
+  box-shadow: 0 0 38px -8px rgba(14, 29, 56, 0.75);
 }
 
 /* Animated ECG Pulse Line & Floating Medical Symbols */
@@ -102,14 +133,14 @@
 @keyframes ecgContinuousSweep {
   0% {
     stroke-dashoffset: 2400;
-    opacity: 0.35;
+    opacity: 0.4;
   }
   50% {
     opacity: 0.95;
   }
   100% {
     stroke-dashoffset: 0;
-    opacity: 0.35;
+    opacity: 0.4;
   }
 }
 
@@ -162,11 +193,11 @@
 @keyframes medParticleGlow {
   0%, 100% {
     transform: translate3d(0, 0, 0) scale(0.85);
-    opacity: 0.15;
+    opacity: 0.2;
   }
   50% {
     transform: translate3d(0, -10px, 0) scale(1.2);
-    opacity: 0.65;
+    opacity: 0.7;
   }
 }
 
@@ -233,17 +264,17 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #10151C;
+  background: #050B16;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #142638;
+  background: #0E1D38;
   border-radius: 4px;
-  border: 1px solid rgba(53, 214, 197, 0.2);
+  border: 1px solid rgba(212, 175, 55, 0.35);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #1C354A;
+  background: #162B50;
 }
 
 /* Print styles for printable official receipts and cards */

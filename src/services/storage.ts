@@ -488,10 +488,11 @@ export class LocalStorageManager {
       const parsed: Announcement[] = JSON.parse(data);
       const updated = parsed.map((ann) => {
         const defaultReplacement = INITIAL_ANNOUNCEMENTS.find((d) => d.id === ann.id);
+        const desc = ann.description || ann.content || '';
         if (
           defaultReplacement &&
-          (ann.description.includes('الكلية البوليتكنك') ||
-            ann.description.includes('التوجيهات الرسمية') ||
+          (desc.includes('الكلية البوليتكنك') ||
+            desc.includes('التوجيهات الرسمية') ||
             ann.title.includes('الحساب الرسمي'))
         ) {
           return defaultReplacement;

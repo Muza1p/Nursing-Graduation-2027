@@ -28,6 +28,11 @@ import {
 import { MediaUploadZone, UploadResult } from '../components/MediaUploadZone';
 import { ScrubStudentManagementSection } from '../components/ScrubStudentManagementSection';
 import { AdminMusicManagementSection } from '../components/AdminMusicManagementSection';
+import { SmartBulkStudentImportSection } from '../components/SmartBulkStudentImportSection';
+import { CompleteStudentProfileSection } from '../components/CompleteStudentProfileSection';
+import { SupervisorFinancialActivityCenter } from '../components/SupervisorFinancialActivityCenter';
+import { ThreeTierAnnouncementsTelegramSection } from '../components/ThreeTierAnnouncementsTelegramSection';
+import { AICenterSection } from '../components/AICenterSection';
 import {
   ShieldAlert,
   ShieldCheck,
@@ -127,11 +132,17 @@ export const AdminDashboard: React.FC = () => {
     refreshSiteAnalytics,
     receiptSubmissions,
     updateSupervisorPermissions,
+    telegramSubscriptions,
   } = useApp();
   const { songs } = useMusic();
 
   const [activeAdminTab, setActiveAdminTab] = useState<
     | 'scrub_students'
+    | 'ai_center'
+    | 'bulk_import'
+    | 'complete_profiles'
+    | 'financial_activity_center'
+    | 'three_tier_announcements'
     | 'site_analytics'
     | 'financial_link_requests'
     | 'logged_in_users'
@@ -146,7 +157,7 @@ export const AdminDashboard: React.FC = () => {
     | 'media'
     | 'music_library'
     | 'audit'
-  >(canManageFinances ? 'scrub_students' : 'event_config');
+  >(canManageFinances ? 'scrub_students' : 'three_tier_announcements');
 
   const [analyticsRangeDays, setAnalyticsRangeDays] = useState<14 | 30>(14);
   const [isRefreshingAnalytics, setIsRefreshingAnalytics] = useState<boolean>(false);
@@ -535,7 +546,7 @@ export const AdminDashboard: React.FC = () => {
         {canManageFinances && (
           <button
             onClick={() => setActiveAdminTab('scrub_students')}
-            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 ${
+            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 cursor-pointer ${
               activeAdminTab === 'scrub_students'
                 ? 'bg-[#35D6C5] text-[#10151C] shadow-md font-extrabold'
                 : 'bg-[#142638] text-[#E8EEF2] hover:text-white'
@@ -551,6 +562,79 @@ export const AdminDashboard: React.FC = () => {
                 {receiptSubmissions.filter((r) => r.status === 'pending_review').length} وصل
               </span>
             )}
+          </button>
+        )}
+
+        {(isAdmin || isSuperAdmin || isModerator) && (
+          <button
+            onClick={() => setActiveAdminTab('ai_center')}
+            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 cursor-pointer ${
+              activeAdminTab === 'ai_center'
+                ? 'bg-[#35D6C5] text-[#10151C] shadow-md font-extrabold'
+                : 'bg-gradient-to-r from-[#142638] to-[#1a3149] text-[#35D6C5] hover:text-white border border-[#35D6C5]/40'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>مركز الذكاء الاصطناعي (6 مساعدين)</span>
+          </button>
+        )}
+
+        {(isAdmin || isSuperAdmin || canManageFinances) && (
+          <button
+            onClick={() => setActiveAdminTab('bulk_import')}
+            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 cursor-pointer ${
+              activeAdminTab === 'bulk_import'
+                ? 'bg-[#35D6C5] text-[#10151C] shadow-md font-extrabold'
+                : 'bg-[#142638] text-[#E8EEF2] hover:text-white border border-[#35D6C5]/30'
+            }`}
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>إضافة الطلاب جماعياً (ذكي)</span>
+          </button>
+        )}
+
+        {(isAdmin || isSuperAdmin || isModerator) && (
+          <button
+            onClick={() => setActiveAdminTab('complete_profiles')}
+            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 cursor-pointer ${
+              activeAdminTab === 'complete_profiles'
+                ? 'bg-[#35D6C5] text-[#10151C] shadow-md font-extrabold'
+                : 'bg-[#142638] text-[#E8EEF2] hover:text-white border border-[#D7B875]/30'
+            }`}
+          >
+            <GraduationCap className="w-3.5 h-3.5" />
+            <span>بيانات الطلاب (الملف الشامل والدفعات الـ 4)</span>
+          </button>
+        )}
+
+        {(isAdmin || isSuperAdmin || isModerator) && (
+          <button
+            onClick={() => setActiveAdminTab('financial_activity_center')}
+            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 cursor-pointer ${
+              activeAdminTab === 'financial_activity_center'
+                ? 'bg-[#35D6C5] text-[#10151C] shadow-md font-extrabold'
+                : 'bg-[#142638] text-[#E8EEF2] hover:text-white border border-emerald-500/30'
+            }`}
+          >
+            <Banknote className="w-3.5 h-3.5" />
+            <span>البيانات المالية والإدارية للمشرفين</span>
+          </button>
+        )}
+
+        {(isAdmin || isSuperAdmin || isModerator) && (
+          <button
+            onClick={() => setActiveAdminTab('three_tier_announcements')}
+            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 cursor-pointer ${
+              activeAdminTab === 'three_tier_announcements'
+                ? 'luxury-gold-gradient shadow-md font-extrabold'
+                : 'bg-[#091326] text-[#E5C365] hover:text-white border border-[#D4AF37]/40'
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>
+              الإعلانات والإشعارات — Telegram (
+              {telegramSubscriptions.filter((s) => s.status === 'active').length})
+            </span>
           </button>
         )}
 
@@ -794,6 +878,23 @@ export const AdminDashboard: React.FC = () => {
 
       {/* TAB: SCRUB PARTY STUDENT MANAGEMENT SYSTEM (46+ ROSTER) */}
       {activeAdminTab === 'scrub_students' && <ScrubStudentManagementSection />}
+
+      {/* MASTER AI CENTER: 6 SPECIALIZED ASSISTANTS */}
+      {activeAdminTab === 'ai_center' && <AICenterSection />}
+
+      {/* MODULE 1 & 9: SMART BULK STUDENT IMPORT */}
+      {activeAdminTab === 'bulk_import' && <SmartBulkStudentImportSection />}
+
+      {/* MODULE 2 & 11: COMPLETE STUDENT PROFILE & 4-INSTALLMENTS MANAGEMENT */}
+      {activeAdminTab === 'complete_profiles' && <CompleteStudentProfileSection />}
+
+      {/* MODULE 12: SUPERVISOR FINANCIAL & ACTIVITY CENTER */}
+      {activeAdminTab === 'financial_activity_center' && <SupervisorFinancialActivityCenter />}
+
+      {/* MODULE 3 & 4: THREE-TIER ANNOUNCEMENT SYSTEM & TELEGRAM BOT */}
+      {activeAdminTab === 'three_tier_announcements' && (
+        <ThreeTierAnnouncementsTelegramSection />
+      )}
 
       {/* TAB: WEBSITE VISITOR ANALYTICS («إحصائيات الموقع») */}
       {activeAdminTab === 'site_analytics' && (isAdmin || isModerator) && (
@@ -2929,51 +3030,183 @@ export const AdminDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 1: OVERVIEW & FINANCIAL STATS */}
+      {/* TAB 1: OVERVIEW & FINANCIAL STATS (MODULE 6 — 10 KPIs + CHARTS) */}
       {activeAdminTab === 'overview' && (
         <div className="space-y-6">
-          {/* Key Metrics Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="p-5 rounded-2xl bg-[#101827] border border-indigo-500/30 space-y-2 shadow-lg">
-              <span className="text-xs text-indigo-300 font-bold">مقبوضات حفلة السكراب</span>
-              <div className="text-2xl font-black text-white font-mono">
-                {formatIQD(totalScrubCollected)}
-              </div>
-              <p className="text-[11px] text-indigo-200">
-                إجمالي المبالغ المدفوعة الموثقة لحفلة السكراب
-              </p>
-            </div>
+          {(() => {
+            const activeRoster = scrubStudents.filter((s) => s.status === 'active');
+            const completedCount = activeRoster.filter(
+              (s) => s.paymentStatus === 'completed'
+            ).length;
+            const partialCount = activeRoster.filter(
+              (s) => s.paymentStatus === 'partial' || s.paymentStatus === 'deposit'
+            ).length;
+            const unpaidCount = activeRoster.filter(
+              (s) => s.paymentStatus === 'unpaid'
+            ).length;
+            const totalScrubReceived = activeRoster.reduce(
+              (sum, s) => sum + (s.verifiedPaidIQD || 0),
+              0
+            );
+            const totalScrubRemaining = activeRoster.reduce(
+              (sum, s) => sum + (s.remainingBalanceIQD || 0),
+              0
+            );
+            const activeTelegramSubsCount = telegramSubscriptions.filter(
+              (s) => s.status === 'active'
+            ).length;
+            const publishedAnnsCount = announcements.filter(
+              (a) => a.status === 'published'
+            ).length;
+            const completionRatio =
+              activeRoster.length > 0
+                ? Math.round((completedCount / activeRoster.length) * 100)
+                : 0;
 
-            <div className="p-5 rounded-2xl bg-[#101827] border border-[#35D6C5]/30 space-y-2 shadow-lg">
-              <span className="text-xs text-[#35D6C5] font-bold">مقبوضات حفل التخرج الرسمي</span>
-              <div className="text-2xl font-black text-white font-mono">
-                {formatIQD(totalGradCollected)}
-              </div>
-              <p className="text-[11px] text-[#35D6C5]">
-                إجمالي المبالغ المدفوعة الموثقة لحفل التخرج
-              </p>
-            </div>
+            return (
+              <>
+                {/* 10 KPIs Grid (MODULE 6) */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+                  <div className="p-4 rounded-2xl bg-[#101827] border border-white/15 space-y-1 shadow-lg">
+                    <span className="text-[11px] text-slate-300 font-bold block">
+                      1. إجمالي الطلاب بالدفعة
+                    </span>
+                    <div className="text-2xl font-black text-white font-mono">
+                      {activeRoster.length}
+                    </div>
+                  </div>
 
-            <div className="p-5 rounded-2xl bg-[#101827] border border-[#D6B779]/30 space-y-2 shadow-lg">
-              <span className="text-xs text-[#D6B779] font-bold">إجمالي الصندوق النقدي (كاش)</span>
-              <div className="text-2xl font-black text-[#D6B779] font-mono">
-                {formatIQD(totalCashCollected)}
-              </div>
-              <p className="text-[11px] text-[#929BAA]">
-                مجموع ما تم قبضه للفعاليتين معاً
-              </p>
-            </div>
+                  <div className="p-4 rounded-2xl bg-[#101827] border border-emerald-500/35 space-y-1 shadow-lg">
+                    <span className="text-[11px] text-emerald-300 font-bold block">
+                      2. عدد المكتملين بالدفع
+                    </span>
+                    <div className="text-2xl font-black text-emerald-400 font-mono">
+                      {completedCount}
+                    </div>
+                  </div>
 
-            <div className="p-5 rounded-2xl bg-[#101827] border border-white/10 space-y-2 shadow-lg">
-              <span className="text-xs text-white font-bold">الخريجون المسجلون</span>
-              <div className="text-2xl font-black text-white font-mono">
-                {totalRegistered}
-              </div>
-              <p className="text-[11px] text-[#929BAA]">
-                {approvedGraduates} معتمد • {pendingRequests} قيد المراجعة
-              </p>
-            </div>
-          </div>
+                  <div className="p-4 rounded-2xl bg-[#101827] border border-amber-500/35 space-y-1 shadow-lg">
+                    <span className="text-[11px] text-amber-300 font-bold block">
+                      3. الدفع الجزئي / العربون
+                    </span>
+                    <div className="text-2xl font-black text-amber-300 font-mono">
+                      {partialCount}
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-[#101827] border border-red-500/35 space-y-1 shadow-lg">
+                    <span className="text-[11px] text-red-300 font-bold block">
+                      4. عدد غير الدافعين
+                    </span>
+                    <div className="text-2xl font-black text-red-400 font-mono">
+                      {unpaidCount}
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-[#101827] border border-[#35D6C5]/40 space-y-1 shadow-lg">
+                    <span className="text-[11px] text-[#35D6C5] font-bold block">
+                      5. مجموع المبالغ المستلمة
+                    </span>
+                    <div className="text-xl font-black text-[#35D6C5] font-mono">
+                      {formatIQD(totalScrubReceived)}
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-[#101827] border border-[#D7B875]/40 space-y-1 shadow-lg">
+                    <span className="text-[11px] text-[#D7B875] font-bold block">
+                      6. مجموع المبالغ المتبقية
+                    </span>
+                    <div className="text-xl font-black text-[#D7B875] font-mono">
+                      {formatIQD(totalScrubRemaining)}
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-[#101827] border border-cyan-500/35 space-y-1 shadow-lg">
+                    <span className="text-[11px] text-cyan-300 font-bold block">
+                      7. المشتركون ببوت Telegram
+                    </span>
+                    <div className="text-2xl font-black text-cyan-300 font-mono">
+                      {activeTelegramSubsCount}
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-[#101827] border border-indigo-500/35 space-y-1 shadow-lg">
+                    <span className="text-[11px] text-indigo-300 font-bold block">
+                      8. عدد المشرفين المعتمدين
+                    </span>
+                    <div className="text-2xl font-black text-indigo-300 font-mono">
+                      {supervisors.length}
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-[#101827] border border-purple-500/35 space-y-1 shadow-lg">
+                    <span className="text-[11px] text-purple-300 font-bold block">
+                      9. عدد الإعلانات المنشورة
+                    </span>
+                    <div className="text-2xl font-black text-purple-300 font-mono">
+                      {publishedAnnsCount}
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-[#101827] border border-white/15 space-y-1 shadow-lg">
+                    <span className="text-[11px] text-slate-300 font-bold block">
+                      10. إجمالي العمليات الموثقة
+                    </span>
+                    <div className="text-2xl font-black text-white font-mono">
+                      {auditLogs.length}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Fast Visual Charts Bar */}
+                <div className="p-6 rounded-3xl bg-[#101827] border border-white/10 space-y-4 shadow-xl">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-black text-white">
+                      مؤشر التقدم المالي لتسديد رسوم حفلة السكراب ({completionRatio}% مكتمل)
+                    </h3>
+                    <span className="text-xs font-mono text-[#35D6C5]">
+                      {completedCount} مكتمل • {partialCount} جزئي • {unpaidCount} غير مدفوع
+                    </span>
+                  </div>
+                  <div className="w-full h-4 rounded-full bg-[#090B10] border border-white/10 overflow-hidden flex">
+                    <div
+                      className="h-full bg-emerald-500 transition-all"
+                      style={{
+                        width: `${
+                          activeRoster.length > 0
+                            ? (completedCount / activeRoster.length) * 100
+                            : 0
+                        }%`,
+                      }}
+                      title={`مكتمل: ${completedCount}`}
+                    />
+                    <div
+                      className="h-full bg-amber-400 transition-all"
+                      style={{
+                        width: `${
+                          activeRoster.length > 0
+                            ? (partialCount / activeRoster.length) * 100
+                            : 0
+                        }%`,
+                      }}
+                      title={`جزئي: ${partialCount}`}
+                    />
+                    <div
+                      className="h-full bg-red-500/50 transition-all"
+                      style={{
+                        width: `${
+                          activeRoster.length > 0
+                            ? (unpaidCount / activeRoster.length) * 100
+                            : 0
+                        }%`,
+                      }}
+                      title={`غير مدفوع: ${unpaidCount}`}
+                    />
+                  </div>
+                </div>
+              </>
+            );
+          })()}
 
           {/* Backup & Export Bar */}
           <div className="p-5 rounded-3xl bg-[#101827] border border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-xl">
@@ -2994,7 +3227,7 @@ export const AdminDashboard: React.FC = () => {
                   a.download = `Graduates_Nursing_Cohort_2027.csv`;
                   a.click();
                 }}
-                className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-white text-xs font-bold border border-white/10 flex items-center gap-1.5"
+                className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-white text-xs font-bold border border-white/10 flex items-center gap-1.5 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>تصدير الخريجين (CSV)</span>
@@ -3009,7 +3242,7 @@ export const AdminDashboard: React.FC = () => {
                   a.download = `Payments_Receipts_Nursing_2027.csv`;
                   a.click();
                 }}
-                className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-white text-xs font-bold border border-white/10 flex items-center gap-1.5"
+                className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-white text-xs font-bold border border-white/10 flex items-center gap-1.5 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>تصدير الوصولات (CSV)</span>
@@ -3856,8 +4089,8 @@ export const AdminDashboard: React.FC = () => {
                         {ann.category === 'scrub_night' ? 'حفلة السكراب' : ann.category === 'official_grad' ? 'التخرج الرسمي' : 'عام'}
                       </span>
                     </div>
-                    <p className="text-xs text-[#929BAA]">{ann.description}</p>
-                    <span className="text-[10px] text-gray-500">{ann.publishedAt}</span>
+                    <p className="text-xs text-[#929BAA]">{ann.content || ann.description}</p>
+                    <span className="text-[10px] text-gray-500">{ann.publishDate || ann.date || ann.publishedAt}</span>
                   </div>
                   <button
                     onClick={() => deleteAnnouncement(ann.id)}

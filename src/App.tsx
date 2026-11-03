@@ -26,7 +26,7 @@ const MainContent: React.FC = () => {
   const { currentPage } = useApp();
 
   return (
-    <div className="relative min-h-screen flex flex-col justify-between bg-[#0A0D12] text-[#F4F8FC] overflow-x-hidden">
+    <div className="relative min-h-screen flex flex-col justify-between bg-[#050B16] text-[#F4F8FC] overflow-x-hidden">
       {/* Subtle Animated Medical Background Layer */}
       <AnimatedMedicalBackground />
 
@@ -34,7 +34,7 @@ const MainContent: React.FC = () => {
       <Navbar />
 
       {/* Main Content Area */}
-      <main className="relative z-10 flex-1 pb-6 sm:pb-10">
+      <main className="relative z-10 flex-1 pb-28 sm:pb-36">
         {currentPage === 'home' && <HomePage />}
         {currentPage === 'events' && <EventsPage />}
         {currentPage === 'scrub_night' && <ScrubNightPage />}

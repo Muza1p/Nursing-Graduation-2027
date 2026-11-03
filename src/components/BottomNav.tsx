@@ -2,16 +2,26 @@ import React from 'react';
 import { useApp, PageRoute } from '../context/AppContext';
 import {
   Home,
-  GraduationCap,
-  CalendarDays,
+  ClipboardList,
+  Image as ImageIcon,
+  Music,
+  Sparkles,
   User,
   ShieldAlert,
-  Sparkles,
 } from 'lucide-react';
 
 export const BottomNav: React.FC = () => {
-  const { currentPage, navigateTo, currentUser, canManageContent, isAdmin, isModerator } = useApp();
+  const {
+    currentPage,
+    navigateTo,
+    currentUser,
+    canManageContent,
+    isAdmin,
+    isModerator,
+  } = useApp();
 
+  // Ordered RTL from Right to Left matching the reference image:
+  // الرئيسية | الدفعات | المعرض | الأغاني | استوديو AI | حسابي
   const navItems = [
     {
       key: 'home',
@@ -26,7 +36,7 @@ export const BottomNav: React.FC = () => {
     {
       key: 'cohorts',
       label: 'الدفعات',
-      icon: GraduationCap,
+      icon: ClipboardList,
       isActive: currentPage === 'payments',
       onClick: () => {
         navigateTo('payments');
@@ -34,25 +44,37 @@ export const BottomNav: React.FC = () => {
       },
     },
     {
-      key: 'studio',
-      label: 'استوديو AI',
-      icon: Sparkles,
-      isActive: currentPage === 'ai_trends_studio' || currentPage === 'graduation_studio',
-      onClick: () => {
-        navigateTo('ai_trends_studio');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      },
-    },
-    {
-      key: 'events',
-      label: 'الحفلات',
-      icon: CalendarDays,
+      key: 'gallery',
+      label: 'المعرض',
+      icon: ImageIcon,
       isActive:
+        currentPage === 'gallery' ||
         currentPage === 'events' ||
         currentPage === 'scrub_night' ||
         currentPage === 'official_grad',
       onClick: () => {
-        navigateTo('events');
+        navigateTo('gallery');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      },
+    },
+    {
+      key: 'music',
+      label: 'الأغاني',
+      icon: Music,
+      isActive: currentPage === 'music',
+      onClick: () => {
+        navigateTo('music');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      },
+    },
+    {
+      key: 'studio',
+      label: 'استوديو AI',
+      icon: Sparkles,
+      isActive:
+        currentPage === 'ai_trends_studio' || currentPage === 'graduation_studio',
+      onClick: () => {
+        navigateTo('ai_trends_studio');
         window.scrollTo({ top: 0, behavior: 'smooth' });
       },
     },
@@ -83,14 +105,15 @@ export const BottomNav: React.FC = () => {
 
   return (
     <div
-      className="fixed bottom-0 inset-x-0 z-50 px-2.5 sm:px-6 pb-2 sm:pb-3.5 pt-1 select-none pointer-events-none no-print"
-      style={{ paddingBottom: 'max(0.65rem, env(safe-area-inset-bottom))' }}
+      className="fixed bottom-0 inset-x-0 z-50 px-2 sm:px-6 pb-2 sm:pb-3.5 pt-1 select-none pointer-events-none no-print"
+      style={{ paddingBottom: 'max(0.55rem, env(safe-area-inset-bottom))' }}
+      dir="rtl"
     >
       <nav
         aria-label="التنقل السفلي الرئيسي"
-        className="pointer-events-auto mx-auto max-w-md sm:max-w-lg md:max-w-xl rounded-3xl p-1.5 sm:p-2 bg-[#0B1320]/85 backdrop-blur-2xl border border-white/15 shadow-[0_14px_44px_rgba(0,0,0,0.85),0_0_25px_rgba(53,214,197,0.14)] transition-all duration-300"
+        className="pointer-events-auto mx-auto max-w-xl rounded-[28px] p-1.5 bg-gradient-to-b from-[#0C1933]/96 via-[#081224]/98 to-[#050B16]/99 backdrop-blur-2xl border-[1.5px] border-[#D4AF37]/65 shadow-[0_16px_48px_rgba(0,0,0,0.92),0_0_28px_rgba(212,175,55,0.22)] transition-all duration-300"
       >
-        <div className="grid grid-cols-5 gap-1 sm:gap-2 items-center">
+        <div className="grid grid-cols-6 items-center divide-x divide-x-reverse divide-[#D4AF37]/20">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = item.isActive;
@@ -100,31 +123,37 @@ export const BottomNav: React.FC = () => {
                 type="button"
                 onClick={item.onClick}
                 aria-current={active ? 'page' : undefined}
-                className={`group relative flex flex-col items-center justify-center py-2.5 px-2 rounded-2xl transition-all duration-300 active:scale-95 cursor-pointer ${
+                className={`group relative flex flex-col items-center justify-center py-2 px-1 rounded-[22px] transition-all duration-300 active:scale-95 cursor-pointer ${
                   active
-                    ? 'bg-gradient-to-b from-[#35D6C5]/25 via-[#35D6C5]/12 to-transparent text-[#35D6C5] border border-[#35D6C5]/40 shadow-[0_4px_18px_rgba(53,214,197,0.2)]'
-                    : 'text-slate-300/90 hover:text-white hover:bg-white/5 border border-transparent'
+                    ? 'luxury-gold-gradient border border-[#FFF3C4]/80 shadow-[0_6px_22px_rgba(212,175,55,0.45)]'
+                    : 'text-[#F4F8FC]/90 hover:text-[#E5C365] hover:bg-white/5 border border-transparent'
                 }`}
               >
+                {/* Glowing Golden Orb Indicator Above Active Tab */}
                 {active && (
-                  <span className="absolute -top-1 w-7 h-1 rounded-full bg-gradient-to-r from-[#35D6C5] to-[#5CE1E6] shadow-[0_0_10px_#35D6C5]" />
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-3 w-3 h-3 rounded-full bg-gradient-to-b from-[#FFF3C4] to-[#D4AF37] shadow-[0_0_12px_#E5C365]"
+                  />
                 )}
 
                 <div
                   className={`w-5 h-5 sm:w-6 sm:h-6 flex items-center justify-center transition-transform duration-300 ${
-                    active ? 'scale-110 -translate-y-0.5' : 'group-hover:scale-105'
+                    active ? 'scale-105' : 'group-hover:scale-105'
                   }`}
                 >
                   <Icon
                     className={`w-4 h-4 sm:w-5 sm:h-5 transition-colors ${
-                      active ? 'text-[#35D6C5]' : 'text-current'
+                      active ? 'text-[#050B16] stroke-[2.4]' : 'text-current stroke-[1.8]'
                     }`}
                   />
                 </div>
 
                 <span
-                  className={`text-[11px] sm:text-xs tracking-tight mt-1 truncate max-w-full transition-colors ${
-                    active ? 'font-black text-white' : 'font-bold text-slate-300/90'
+                  className={`text-[10px] sm:text-xs tracking-tight mt-1 truncate max-w-full transition-colors ${
+                    active
+                      ? 'font-black text-[#050B16]'
+                      : 'font-extrabold text-[#F4F8FC]/90'
                   }`}
                 >
                   {item.label}
