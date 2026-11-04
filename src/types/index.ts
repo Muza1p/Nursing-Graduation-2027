@@ -738,7 +738,7 @@ export interface BulkStudentParseErrorLine {
 // ============================================================================
 // MODULE 3: Telegram Bot Integration Types
 // ============================================================================
-export type TelegramSubscriberCategory = 'student' | 'supervisor' | 'admin';
+export type TelegramSubscriberCategory = 'public' | 'student' | 'supervisor' | 'admin';
 
 export interface TelegramSubscriptionRecord {
   id: string; // chatId or userId
@@ -749,10 +749,12 @@ export interface TelegramSubscriptionRecord {
   studentId?: string; // Linked ScrubStudent.id if student
   studentNumber?: number;
   fullName: string; // Verified name on platform
-  category?: TelegramSubscriberCategory; // 'student' | 'supervisor' | 'admin'
-  role?: TelegramSubscriberCategory; // 'student' | 'supervisor' | 'admin'
+  category?: TelegramSubscriberCategory; // 'public' | 'student' | 'supervisor' | 'admin'
+  role?: TelegramSubscriberCategory; // 'public' | 'student' | 'supervisor' | 'admin'
+  isVerifiedRole?: boolean; // True ONLY when linked via website account deep-link or verified by Admin
   roleVerifiedByAdmin?: boolean; // True ONLY when verified by Admin or trusted supervisor account
-  autoSubscribedViaStart?: boolean; // True when auto-registered via /start without manual code
+  autoSubscribedViaStart?: boolean; // True when auto-registered via /start without account link
+  welcomeSentAt?: string; // Tracks when welcome message was last sent to avoid repeating on every webhook update
   status: 'active' | 'unsubscribed' | 'blocked_by_user';
   notificationsEnabled?: boolean;
   linkedAt: string;
@@ -764,7 +766,7 @@ export interface TelegramSubscriptionRecord {
 }
 
 export interface TelegramLinkCodeRecord {
-  code: string; // 6-char secure temporary token e.g. NUR-482910
+  code: string; // Single-use expiring token e.g. LINK_... or NUR-...
   userId: string;
   userName?: string;
   studentId?: string;
@@ -773,6 +775,7 @@ export interface TelegramLinkCodeRecord {
   category?: TelegramSubscriberCategory;
   role?: TelegramSubscriberCategory;
   userRole?: TelegramSubscriberCategory;
+  deepLinkUrl?: string;
   createdAt: string;
   expiresAt: string;
   used?: boolean;

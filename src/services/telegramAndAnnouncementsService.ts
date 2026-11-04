@@ -435,6 +435,7 @@ export async function createOrUpdateAnnouncement(params: {
     : [announcement, ...existingAnnouncements];
 
   TelegramAndAnnouncementsStorage.saveAnnouncements(updatedList);
+  syncPublishedAnnouncementsToBotServer(updatedList).catch(() => {});
 
   // Persist to Firestore if authenticated
   if (auth.currentUser) {
@@ -468,6 +469,21 @@ export async function createOrUpdateAnnouncement(params: {
   return { announcement, updatedList, telegramResult };
 }
 
+export async function syncPublishedAnnouncementsToBotServer(
+  announcements: Announcement[]
+): Promise<void> {
+  try {
+    const published = announcements.filter((a) => (a.status || 'published') === 'published');
+    await fetch('/api/telegram/sync-announcements', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ announcements: published }),
+    });
+  } catch {
+    // ignore background sync errors
+  }
+}
+
 export async function deleteAnnouncementRecord(params: {
   announcementId: string;
   actorName: string;
@@ -478,6 +494,7 @@ export async function deleteAnnouncementRecord(params: {
   const target = existingAnnouncements.find((a) => a.id === announcementId);
   const updatedList = existingAnnouncements.filter((a) => a.id !== announcementId);
   TelegramAndAnnouncementsStorage.saveAnnouncements(updatedList);
+  syncPublishedAnnouncementsToBotServer(updatedList).catch(() => {});
 
   if (auth.currentUser) {
     try {
@@ -541,10 +558,12 @@ export async function markAnnouncementAsReadByUser(params: {
 // ============================================================================
 
 /**
- * Fetches automatic `/start` subscribers from `/api/telegram/subscribers`
- * and merges them into the platform's `telegram_subscriptions` list without requiring a manual code.
- * Note: Any subscriber joining via `/start` gets `role: 'student'` and `roleVerifiedByAdmin: false` by default
- * until an Admin explicitly verifies them as a supervisor or links them to an authenticated supervisor account.
+ * Fetches automatic `/start` and deep-link verified subscribers from `/api/telegram/subscribers`
+ * and merges them into the platform's `telegram_subscriptions` list.
+ * - Any anonymous user pressing `/start` without linking their account is registered as `'public'` (`isVerifiedRole: false`),
+ *   and does NOT receive student-only or supervisor-only announcements until verified.
+ * - Any user who links their account via the one-click deep link (`?start=LINK_<token>`) gets their verified role
+ *   (`'student' | 'supervisor' | 'admin'`, `isVerifiedRole: true`) synced automatically.
  */
 export async function syncAutoTelegramSubscribersFromServer(params: {
   existingSubscriptions: TelegramSubscriptionRecord[];
@@ -569,21 +588,43 @@ export async function syncAutoTelegramSubscribersFromServer(params: {
       if (!cid) continue;
 
       const existing = byChatId.get(cid);
+      const srvRole: 'public' | 'student' | 'supervisor' | 'admin' =
+        srvSub.role === 'admin'
+          ? 'admin'
+          : srvSub.role === 'supervisor'
+          ? 'supervisor'
+          : srvSub.role === 'student' && srvSub.isVerifiedRole
+          ? 'student'
+          : 'public';
+      const srvVerified = Boolean(srvSub.isVerifiedRole || srvSub.roleVerifiedByAdmin);
+
       if (!existing) {
         const newRecord: TelegramSubscriptionRecord = {
           id: `tg-sub-${cid}`,
           chatId: cid,
-          userId: `tg-auto-${cid}`,
+          userId: srvSub.userId || `tg-public-${cid}`,
+          studentId: srvSub.studentId || undefined,
+          studentNumber: srvSub.studentNumber ? Number(srvSub.studentNumber) : undefined,
           telegramUsername: srvSub.telegramUsername || undefined,
           telegramFirstName: srvSub.telegramFirstName || undefined,
-          fullName: srvSub.fullName || srvSub.telegramFirstName || `مشترك Telegram #${cid.slice(-4)}`,
-          role: 'student',
-          category: 'student',
-          roleVerifiedByAdmin: false,
-          autoSubscribedViaStart: true,
-          status: srvSub.status === 'unsubscribed' ? 'unsubscribed' : 'active',
-          notificationsEnabled: srvSub.status !== 'unsubscribed',
-          linkedAt: srvSub.subscribedAt || new Date().toISOString(),
+          fullName:
+            srvSub.fullName ||
+            srvSub.telegramFirstName ||
+            `مشترك Telegram #${cid.slice(-4)}`,
+          role: srvRole,
+          category: srvRole,
+          isVerifiedRole: srvVerified,
+          roleVerifiedByAdmin: Boolean(srvSub.roleVerifiedByAdmin),
+          autoSubscribedViaStart: srvSub.autoSubscribedViaStart ?? !srvVerified,
+          welcomeSentAt: srvSub.welcomeSentAt || undefined,
+          status:
+            srvSub.status === 'unsubscribed'
+              ? 'unsubscribed'
+              : srvSub.status === 'blocked_by_user'
+              ? 'blocked_by_user'
+              : 'active',
+          notificationsEnabled: srvSub.status === 'active',
+          linkedAt: srvSub.linkedAt || srvSub.subscribedAt || new Date().toISOString(),
           updatedAt: srvSub.updatedAt || new Date().toISOString(),
         };
         byChatId.set(cid, newRecord);
@@ -597,25 +638,51 @@ export async function syncAutoTelegramSubscribersFromServer(params: {
             merge: true,
           }).catch(() => {});
         }
-      } else if (existing.status !== srvSub.status && srvSub.updatedAt > (existing.updatedAt || '')) {
-        const updatedRecord: TelegramSubscriptionRecord = {
-          ...existing,
-          telegramUsername: srvSub.telegramUsername || existing.telegramUsername,
-          telegramFirstName: srvSub.telegramFirstName || existing.telegramFirstName,
-          status: srvSub.status,
-          notificationsEnabled: srvSub.status === 'active',
-          updatedAt: srvSub.updatedAt || new Date().toISOString(),
-        };
-        byChatId.set(cid, updatedRecord);
-        changed = true;
+      } else {
+        const roleNewlyVerifiedOnServer = srvVerified && !existing.isVerifiedRole;
+        const statusChanged =
+          existing.status !== srvSub.status &&
+          (srvSub.updatedAt || '') >= (existing.updatedAt || '');
 
-        if (auth.currentUser) {
-          const cleanSub = Object.fromEntries(
-            Object.entries(updatedRecord).filter(([_, v]) => v !== undefined)
-          );
-          setDoc(doc(db, 'telegram_subscriptions', updatedRecord.id), cleanSub, {
-            merge: true,
-          }).catch(() => {});
+        if (roleNewlyVerifiedOnServer || statusChanged) {
+          const updatedRecord: TelegramSubscriptionRecord = {
+            ...existing,
+            userId: roleNewlyVerifiedOnServer ? srvSub.userId || existing.userId : existing.userId,
+            studentId: roleNewlyVerifiedOnServer
+              ? srvSub.studentId || existing.studentId
+              : existing.studentId,
+            studentNumber: roleNewlyVerifiedOnServer
+              ? srvSub.studentNumber || existing.studentNumber
+              : existing.studentNumber,
+            fullName: roleNewlyVerifiedOnServer
+              ? srvSub.fullName || existing.fullName
+              : existing.fullName,
+            role: roleNewlyVerifiedOnServer ? srvRole : existing.role,
+            category: roleNewlyVerifiedOnServer ? srvRole : existing.category,
+            isVerifiedRole: Boolean(existing.isVerifiedRole || srvVerified),
+            roleVerifiedByAdmin: Boolean(
+              existing.roleVerifiedByAdmin || srvSub.roleVerifiedByAdmin
+            ),
+            autoSubscribedViaStart: roleNewlyVerifiedOnServer
+              ? false
+              : existing.autoSubscribedViaStart,
+            telegramUsername: srvSub.telegramUsername || existing.telegramUsername,
+            telegramFirstName: srvSub.telegramFirstName || existing.telegramFirstName,
+            status: srvSub.status || existing.status,
+            notificationsEnabled: (srvSub.status || existing.status) === 'active',
+            updatedAt: srvSub.updatedAt || new Date().toISOString(),
+          };
+          byChatId.set(cid, updatedRecord);
+          changed = true;
+
+          if (auth.currentUser) {
+            const cleanSub = Object.fromEntries(
+              Object.entries(updatedRecord).filter(([_, v]) => v !== undefined)
+            );
+            setDoc(doc(db, 'telegram_subscriptions', updatedRecord.id), cleanSub, {
+              merge: true,
+            }).catch(() => {});
+          }
         }
       }
     }
@@ -631,26 +698,38 @@ export async function syncAutoTelegramSubscribersFromServer(params: {
 }
 
 /**
- * Allows Admin to explicitly verify or unverify a Telegram subscriber as a Supervisor (`roleVerifiedByAdmin`).
- * This guarantees that Supervisor-only announcements are NEVER sent to unverified users.
+ * Allows Admin to explicitly verify or update a Telegram subscriber's role (`'public' | 'student' | 'supervisor'`).
+ * Guarantees that Student-only and Supervisor-only announcements are NEVER sent to unverified public users.
  */
 export async function verifyTelegramSubscriberSupervisorRole(params: {
   subscriptionId: string;
   isVerifiedSupervisor: boolean;
+  targetRoleOverride?: 'public' | 'student' | 'supervisor';
   existingSubscriptions: TelegramSubscriptionRecord[];
   actorName: string;
 }): Promise<TelegramSubscriptionRecord[]> {
-  const { subscriptionId, isVerifiedSupervisor, existingSubscriptions, actorName } = params;
+  const {
+    subscriptionId,
+    isVerifiedSupervisor,
+    targetRoleOverride,
+    existingSubscriptions,
+    actorName,
+  } = params;
   const nowIso = new Date().toISOString();
   let targetRecord: TelegramSubscriptionRecord | undefined;
+
+  const newRole: 'public' | 'student' | 'supervisor' =
+    targetRoleOverride || (isVerifiedSupervisor ? 'supervisor' : 'student');
 
   const updatedSubscriptions = existingSubscriptions.map((sub) => {
     if (sub.id === subscriptionId || sub.chatId === subscriptionId) {
       const updated: TelegramSubscriptionRecord = {
         ...sub,
-        role: isVerifiedSupervisor ? 'supervisor' : 'student',
-        category: isVerifiedSupervisor ? 'supervisor' : 'student',
-        roleVerifiedByAdmin: isVerifiedSupervisor,
+        role: newRole,
+        category: newRole,
+        isVerifiedRole: newRole !== 'public',
+        roleVerifiedByAdmin: newRole === 'supervisor',
+        autoSubscribedViaStart: newRole === 'public',
         updatedAt: nowIso,
       };
       targetRecord = updated;
@@ -675,14 +754,16 @@ export async function verifyTelegramSubscriberSupervisorRole(params: {
   }
 
   if (targetRecord) {
+    const roleLabel =
+      newRole === 'supervisor'
+        ? 'مشرف موثق'
+        : newRole === 'student'
+        ? 'طالب موثق'
+        : 'مشترك عام';
     await recordSystemAuditLog({
-      action: isVerifiedSupervisor
-        ? 'اعتماد صلاحية مشرف لمشترك بوت Telegram'
-        : 'إلغاء صلاحية مشرف لمشترك بوت Telegram (تحويل إلى طالب)',
+      action: `تحديث دور مشترك بوت Telegram إلى (${roleLabel})`,
       performedBy: actorName,
-      details: `تم تحديث الفئة المعتمدة للمشترك "${targetRecord.fullName}" (Chat ID: ${targetRecord.chatId}) إلى (${
-        isVerifiedSupervisor ? 'مشرف معتمد' : 'طالب'
-      }).`,
+      details: `تم تحديث الفئة المعتمدة للمشترك "${targetRecord.fullName}" (Chat ID: ${targetRecord.chatId}) إلى (${roleLabel}).`,
       entityType: 'telegram_subscription',
     });
   }
@@ -691,7 +772,9 @@ export async function verifyTelegramSubscriberSupervisorRole(params: {
 }
 
 /**
- * Generates a secure temporary link code (e.g. NUR-849201) for a student, supervisor, or admin.
+ * Generates a single-use, expiring deep-link token on the server (`/api/telegram/create-link-token`)
+ * and stores it in Firestore (`telegram_link_codes`) so a logged-in user can click «ربط حسابي بتيليجرام»
+ * and open `https://t.me/<BOT>?start=LINK_<TOKEN>` without typing any manual code.
  */
 export async function generateTelegramLinkCode(params: {
   userId: string;
@@ -714,9 +797,33 @@ export async function generateTelegramLinkCode(params: {
   } = params;
 
   const now = new Date();
-  const expires = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-  const randomDigits = Math.floor(100000 + Math.random() * 900000);
-  const code = `NUR-${randomDigits}`;
+  let expires = new Date(now.getTime() + 30 * 60 * 1000);
+  let code = `LINK_${Math.random().toString(16).slice(2, 10)}${Date.now().toString(16)}`;
+  let deepLinkUrl: string | undefined;
+
+  try {
+    const res = await fetch('/api/telegram/create-link-token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId,
+        fullName: userName,
+        role: userRole,
+        studentId,
+        studentNumber,
+      }),
+    });
+    const data = await res.json();
+    if (res.ok && data?.ok && data.token) {
+      code = String(data.token);
+      deepLinkUrl = data.deepLinkUrl;
+      if (data.expiresAt) {
+        expires = new Date(data.expiresAt);
+      }
+    }
+  } catch {
+    // Fallback if offline
+  }
 
   const codeRecord: TelegramLinkCodeRecord = {
     code,
@@ -724,10 +831,15 @@ export async function generateTelegramLinkCode(params: {
     studentId,
     studentNumber,
     userName,
+    fullName: userName,
     userRole,
+    role: userRole,
+    category: userRole,
+    deepLinkUrl,
     createdAt: now.toISOString(),
     expiresAt: expires.toISOString(),
     isUsed: false,
+    used: false,
   };
 
   const filtered = existingCodes.filter(
@@ -751,7 +863,7 @@ export async function generateTelegramLinkCode(params: {
 }
 
 /**
- * Links a Telegram chatId to a verified user/student record (either via Link Code or Admin assignment).
+ * Links a Telegram chatId to a verified user/student record (either via Deep Link or Admin assignment).
  */
 export async function linkTelegramChatToAccount(params: {
   chatId: string;
@@ -804,7 +916,9 @@ export async function linkTelegramChatToAccount(params: {
     fullName: userName,
     role: userRole,
     category: userRole,
+    isVerifiedRole: true,
     roleVerifiedByAdmin: userRole === 'supervisor' || userRole === 'admin',
+    autoSubscribedViaStart: false,
     status: 'active',
     notificationsEnabled: true,
     linkedAt: nowIso,
@@ -823,7 +937,7 @@ export async function linkTelegramChatToAccount(params: {
 
   const updatedCodes = existingCodes.map((c) =>
     linkCodeUsed && c.code.toUpperCase() === linkCodeUsed.toUpperCase()
-      ? { ...c, isUsed: true, usedByChatId: cleanChatId, usedAt: nowIso }
+      ? { ...c, isUsed: true, used: true, usedByChatId: cleanChatId, usedAt: nowIso }
       : c
   );
   TelegramAndAnnouncementsStorage.saveTelegramLinkCodes(updatedCodes);
@@ -864,8 +978,8 @@ export async function linkTelegramChatToAccount(params: {
       });
       if (linkCodeUsed) {
         await setDoc(
-          doc(db, 'telegram_link_codes', linkCodeUsed.toUpperCase()),
-          { isUsed: true, usedByChatId: cleanChatId, usedAt: nowIso },
+          doc(db, 'telegram_link_codes', linkCodeUsed),
+          { isUsed: true, used: true, usedByChatId: cleanChatId, usedAt: nowIso },
           { merge: true }
         );
       }
@@ -993,9 +1107,50 @@ export async function updateTelegramSubscriptionStatus(params: {
 export function getAnnouncementAudienceLabelArabic(
   audience?: AnnouncementAudienceType
 ): string {
-  if (audience === 'supervisors') return 'إعلان المشرفين';
-  if (audience === 'students') return 'إعلان الطلاب';
-  return 'إعلان عام';
+  if (audience === 'supervisors') return 'المشرفون فقط';
+  if (audience === 'students') return 'الطلاب فقط';
+  return 'الجميع (إعلان عام)';
+}
+
+/**
+ * Helper to check if a Telegram subscriber has a verified Student role
+ * (linked via website deep-link, linked to a studentId, or explicitly verified by Admin — NOT an anonymous public /start subscriber).
+ */
+export function isVerifiedStudentSubscriber(sub: TelegramSubscriptionRecord): boolean {
+  const r = sub.role || sub.category || 'public';
+  if (r !== 'student') return false;
+  if (sub.isVerifiedRole === true) return true;
+  if (sub.studentId) return true;
+  if (
+    sub.userId &&
+    !sub.userId.startsWith('tg-auto-') &&
+    !sub.userId.startsWith('tg-public-')
+  ) {
+    return true;
+  }
+  return sub.autoSubscribedViaStart === false;
+}
+
+/**
+ * Helper to check if a Telegram subscriber has a verified Supervisor/Admin role.
+ */
+export function isVerifiedSupervisorOrAdminSubscriber(
+  sub: TelegramSubscriptionRecord
+): boolean {
+  const r = sub.role || sub.category || 'public';
+  if (r === 'admin') return true;
+  if (r === 'supervisor') {
+    return (
+      sub.roleVerifiedByAdmin === true ||
+      sub.isVerifiedRole === true ||
+      Boolean(
+        sub.userId &&
+          !sub.userId.startsWith('tg-auto-') &&
+          !sub.userId.startsWith('tg-public-')
+      )
+    );
+  }
+  return false;
 }
 
 /**
@@ -1031,8 +1186,10 @@ export async function fetchTelegramBotServerStatus(): Promise<{
 /**
  * Dispatches targeted Telegram notifications via `/api/telegram/send`
  * and logs delivery status in `notification_logs`.
- * Enforces strict supervisor verification: `targetAudience === 'supervisors'` only sends to subscribers
- * whose role is verified by Admin (`roleVerifiedByAdmin !== false` for linked supervisors/admins).
+ * Enforces strict 3-Tier Role Verification:
+ * - `all` (الجميع): all active subscribers (public, students, supervisors, admins).
+ * - `students` (الطلاب فقط): ONLY verified student subscribers (`isVerifiedStudentSubscriber`). Anonymous `/start` users are excluded.
+ * - `supervisors` (المشرفون فقط): ONLY verified supervisor/admin subscribers (`isVerifiedSupervisorOrAdminSubscriber`).
  */
 export async function dispatchTelegramNotification(params: {
   title: string;
@@ -1090,16 +1247,26 @@ export async function dispatchTelegramNotification(params: {
     };
   }
 
-  // Filter active subscribers matching targetAudience with strict Supervisor Role Verification
+  // Also check if this announcement was already successfully delivered to certain chatIds in previous logs
+  const alreadyDeliveredForAnnouncement = new Set<string>();
+  if (relatedAnnouncementId) {
+    for (const prevLog of existingLogs) {
+      if (
+        (prevLog.relatedAnnouncementId === relatedAnnouncementId ||
+          prevLog.announcementId === relatedAnnouncementId) &&
+        Array.isArray(prevLog.successfulChatIds)
+      ) {
+        prevLog.successfulChatIds.forEach((cid) => alreadyDeliveredForAnnouncement.add(cid));
+      }
+    }
+  }
+
+  // Filter active subscribers matching targetAudience with strict Student & Supervisor Role Verification
   const eligibleSubs = subscriptions.filter((sub) => {
     if (sub.status !== 'active' || sub.notificationsEnabled === false || !sub.chatId) {
       return false;
     }
-    const subRole = sub.role || sub.category || 'student';
-    const isVerifiedSupervisorOrAdmin =
-      subRole === 'admin' ||
-      (subRole === 'supervisor' &&
-        (sub.roleVerifiedByAdmin === true || Boolean(sub.userId)));
+    const subRole = sub.role || sub.category || 'public';
 
     if (targetAudience === 'individual') {
       if (targetChatIdOverride && sub.chatId === targetChatIdOverride) return true;
@@ -1108,15 +1275,15 @@ export async function dispatchTelegramNotification(params: {
       return false;
     }
     if (targetAudience === 'students') {
-      return subRole === 'student';
+      return isVerifiedStudentSubscriber(sub);
     }
     if (targetAudience === 'supervisors') {
-      return isVerifiedSupervisorOrAdmin;
+      return isVerifiedSupervisorOrAdminSubscriber(sub);
     }
     if (targetAudience === 'admins') {
       return subRole === 'admin';
     }
-    return true; // 'all' (الإعلان العام يصل لجميع المشتركين المفعلين)
+    return true; // 'all' (1. الجميع — يصل لجميع المشتركين المفعلين)
   });
 
   const chatIds = Array.from(
@@ -1125,7 +1292,7 @@ export async function dispatchTelegramNotification(params: {
         ? [targetChatIdOverride, ...eligibleSubs.map((s) => s.chatId)]
         : eligibleSubs.map((s) => s.chatId)
     )
-  ).filter(Boolean);
+  ).filter((cid) => Boolean(cid) && !alreadyDeliveredForAnnouncement.has(cid));
 
   const nowIso = new Date().toISOString();
   const logId = `nlog-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
@@ -1149,6 +1316,7 @@ export async function dispatchTelegramNotification(params: {
           imageUrl,
           linkUrl,
           idempotencyKey,
+          announcementId: relatedAnnouncementId,
         }),
       });
       const data = await response.json();
@@ -1179,8 +1347,10 @@ export async function dispatchTelegramNotification(params: {
       failedChatIds = [...chatIds];
       errorDetails = err?.message || 'خطأ في الاتصال بخادم إرسال Telegram.';
     }
+  } else if (alreadyDeliveredForAnnouncement.size > 0) {
+    errorDetails = 'تم إرسال هذا الإعلان مسبقاً لجميع المشتركين المستهدفين (منع التكرار مفعّل).';
   } else {
-    errorDetails = 'لا يوجد مشتركون مفعلون في هذه الفئة لديهم معرف محادثة (chatId) مربوط حالياً.';
+    errorDetails = 'لا يوجد مشتركون موثقون مفعلون في هذه الفئة لديهم معرف محادثة (chatId) مربوط حالياً.';
   }
 
   const logRecord: NotificationDeliveryLog = {
@@ -1194,6 +1364,7 @@ export async function dispatchTelegramNotification(params: {
     targetStudentId,
     targetUserId,
     relatedAnnouncementId,
+    announcementId: relatedAnnouncementId,
     imageUrl,
     linkUrl,
     totalTargeted: chatIds.length,
@@ -1241,7 +1412,7 @@ export async function dispatchTelegramNotification(params: {
     logRecord,
     message:
       chatIds.length === 0
-        ? 'تم حفظ الإشعار في السجل، ولكن لا يوجد مشتركو Telegram مفعلون في هذه الفئة حالياً.'
+        ? errorDetails
         : sentCount > 0
         ? `تم إرسال إشعار Telegram بنجاح إلى (${sentCount}) مشترك${
             failedCount > 0 ? ` — تعذر الإرسال لـ (${failedCount})` : ''
@@ -1308,6 +1479,8 @@ export async function retryFailedTelegramNotification(params: {
         parseMode: 'HTML',
         imageUrl: targetLog.imageUrl,
         linkUrl: targetLog.linkUrl,
+        announcementId: targetLog.relatedAnnouncementId || targetLog.announcementId,
+        isRetry: true,
         idempotencyKey: `${targetLog.idempotencyKey}-retry-${(targetLog.retryCount || 0) + 1}`,
       }),
     });

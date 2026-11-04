@@ -647,9 +647,14 @@ CRITICAL IDENTITY & QUALITY RULES:
 
   // =========================================================================
   // API 6: MODULE 3 — TELEGRAM BOT INTEGRATION (Server-Only Token Security)
-  // Automatic /start & /stop Registration + Role-Verified 3-Tier Dispatch + Batching
+  // Automatic /start Welcome + Interactive Buttons + /help /stop /news +
+  // One-Click Website Deep-Link Role Verification + 3-Tier Queued Dispatch
   // =========================================================================
   const TELEGRAM_SUBS_FILE = path.join(process.cwd(), '.telegram-subscribers.json');
+  const TELEGRAM_TOKENS_FILE = path.join(process.cwd(), '.telegram-link-tokens.json');
+  const TELEGRAM_ANNS_CACHE_FILE = path.join(process.cwd(), '.telegram-announcements.json');
+  const TELEGRAM_DELIVERIES_FILE = path.join(process.cwd(), '.telegram-deliveries.json');
+
   interface ServerTelegramSubscriber {
     id: string;
     chatId: string;
@@ -659,16 +664,48 @@ CRITICAL IDENTITY & QUALITY RULES:
     studentId?: string;
     studentNumber?: number;
     fullName: string;
-    role: 'student' | 'supervisor' | 'admin';
+    role: 'public' | 'student' | 'supervisor' | 'admin';
+    isVerifiedRole: boolean;
     roleVerifiedByAdmin: boolean;
     autoSubscribedViaStart: boolean;
+    welcomeSentAt?: string;
     status: 'active' | 'unsubscribed' | 'blocked_by_user';
     notificationsEnabled: boolean;
     linkedAt: string;
     updatedAt: string;
   }
 
+  interface ServerTelegramLinkToken {
+    token: string;
+    userId: string;
+    fullName: string;
+    role: 'student' | 'supervisor' | 'admin';
+    studentId?: string;
+    studentNumber?: number;
+    createdAt: string;
+    expiresAt: string;
+    used: boolean;
+    usedByChatId?: string;
+    usedAt?: string;
+  }
+
+  interface CachedBotAnnouncement {
+    id: string;
+    title: string;
+    content: string;
+    publishDate: string;
+    publishTime?: string;
+    publisherName?: string;
+    audienceType: 'general' | 'students' | 'supervisors';
+    linkUrl?: string;
+  }
+
+  const DEFAULT_SITE_URL =
+    (process.env.APP_URL || process.env.URL || 'https://ais-pre-pm3yp2vmrk72cahxodxeok-707371680970.europe-west1.run.app').replace(/\/$/, '');
+
+  let cachedBotUsername = (process.env.TELEGRAM_BOT_USERNAME || '').replace(/^@/, '').trim();
   let lastProcessedTelegramUpdateId = 0;
+  const processedWebhookUpdateIds = new Set<number>();
 
   function loadServerTelegramSubscribers(): Map<string, ServerTelegramSubscriber> {
     const map = new Map<string, ServerTelegramSubscriber>();
@@ -699,16 +736,234 @@ CRITICAL IDENTITY & QUALITY RULES:
     }
   }
 
-  const serverTelegramSubs = loadServerTelegramSubscribers();
+  function loadServerTelegramTokens(): Map<string, ServerTelegramLinkToken> {
+    const map = new Map<string, ServerTelegramLinkToken>();
+    try {
+      if (fs.existsSync(TELEGRAM_TOKENS_FILE)) {
+        const raw = fs.readFileSync(TELEGRAM_TOKENS_FILE, 'utf-8');
+        const list = JSON.parse(raw);
+        if (Array.isArray(list)) {
+          for (const item of list) {
+            if (item && item.token) {
+              map.set(String(item.token), item);
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return map;
+  }
 
-  function upsertAutoTelegramSubscriber(params: {
+  function saveServerTelegramTokens(map: Map<string, ServerTelegramLinkToken>) {
+    try {
+      const list = Array.from(map.values()).slice(-500);
+      fs.writeFileSync(TELEGRAM_TOKENS_FILE, JSON.stringify(list, null, 2), 'utf-8');
+    } catch {
+      // ignore
+    }
+  }
+
+  function loadCachedBotAnnouncements(): CachedBotAnnouncement[] {
+    try {
+      if (fs.existsSync(TELEGRAM_ANNS_CACHE_FILE)) {
+        const raw = fs.readFileSync(TELEGRAM_ANNS_CACHE_FILE, 'utf-8');
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return [
+      {
+        id: 'ann-2027-general-1',
+        title: 'انطلاق التحضيرات الرسمية لحفل تخرج دفعة التمريض 2027 🎓🩺',
+        content:
+          'نرحب بجميع زملائنا وضيوفنا في البوابة الرقمية لتنظيم شؤون تخرج دفعة التمريض 2027. يمكنكم متابعة العد التنازلي لحفلة السكراب (12/12/2026)، معرض الصور، ومكتبة أغاني التخرج.',
+        publishDate: '2026-10-28',
+        publishTime: '10:00',
+        publisherName: 'اللجنة التنظيمية العليا — دفعة 2027',
+        audienceType: 'general',
+      },
+    ];
+  }
+
+  function saveCachedBotAnnouncements(list: CachedBotAnnouncement[]) {
+    try {
+      fs.writeFileSync(TELEGRAM_ANNS_CACHE_FILE, JSON.stringify(list.slice(0, 30), null, 2), 'utf-8');
+    } catch {
+      // ignore
+    }
+  }
+
+  function loadDeliveredAnnouncementMap(): Map<string, Set<string>> {
+    const map = new Map<string, Set<string>>();
+    try {
+      if (fs.existsSync(TELEGRAM_DELIVERIES_FILE)) {
+        const raw = fs.readFileSync(TELEGRAM_DELIVERIES_FILE, 'utf-8');
+        const obj = JSON.parse(raw);
+        if (obj && typeof obj === 'object') {
+          for (const [annId, arr] of Object.entries(obj)) {
+            if (Array.isArray(arr)) {
+              map.set(annId, new Set(arr.map((x) => String(x))));
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return map;
+  }
+
+  function saveDeliveredAnnouncementMap(map: Map<string, Set<string>>) {
+    try {
+      const obj: Record<string, string[]> = {};
+      for (const [annId, set] of map.entries()) {
+        obj[annId] = Array.from(set);
+      }
+      fs.writeFileSync(TELEGRAM_DELIVERIES_FILE, JSON.stringify(obj, null, 2), 'utf-8');
+    } catch {
+      // ignore
+    }
+  }
+
+  const serverTelegramSubs = loadServerTelegramSubscribers();
+  const serverTelegramTokens = loadServerTelegramTokens();
+  let cachedBotAnnouncements = loadCachedBotAnnouncements();
+  const deliveredAnnouncementChats = loadDeliveredAnnouncementMap();
+
+  function getBotInteractiveInlineKeyboard(siteUrl = DEFAULT_SITE_URL) {
+    return {
+      inline_keyboard: [
+        [
+          { text: '📢 آخر الإعلانات', callback_data: 'bot_latest_news' },
+          { text: '📅 مواعيد الحفلات', callback_data: 'bot_events_schedule' },
+        ],
+        [
+          { text: '🎵 أغاني التخرج', callback_data: 'bot_graduation_songs' },
+          { text: '📸 معرض الصور', callback_data: 'bot_photo_gallery' },
+        ],
+        [
+          { text: '🌐 زيارة الموقع', url: siteUrl },
+          { text: '🔕 إيقاف الإشعارات', callback_data: 'bot_stop_notifications' },
+        ],
+      ],
+    };
+  }
+
+  function buildOfficialWelcomeHtml(linkedAccountNotice?: string): string {
+    const baseWelcome =
+      `🎓 <b>أهلاً وسهلاً بك في بوت تخرج دفعة التمريض 2027</b>\n\n` +
+      `يسعدنا انضمامك إلينا ❤️\n\n` +
+      `من هنا تصلك آخر أخبار وفعاليات التخرج:\n\n` +
+      `📢 الإعلانات والتنويهات المهمة\n` +
+      `📅 مواعيد الحفلات والفعاليات\n` +
+      `🎵 أغاني التخرج\n` +
+      `📸 أخبار معرض الصور\n\n` +
+      `نتمنى لكم رحلة تخرج مليئة بالنجاح والذكريات الجميلة.\n\n` +
+      `🎓 <b>تخرج طلاب معهد التمريض 2027</b>`;
+
+    if (linkedAccountNotice) {
+      return `${baseWelcome}\n\n${linkedAccountNotice}`;
+    }
+    return baseWelcome;
+  }
+
+  function buildLatestAnnouncementsHtml(subscriber?: ServerTelegramSubscriber | null): string {
+    const allowedAudiences = new Set<string>(['general']);
+    if (subscriber?.isVerifiedRole && subscriber.role === 'student') {
+      allowedAudiences.add('students');
+    } else if (
+      subscriber?.roleVerifiedByAdmin &&
+      (subscriber.role === 'supervisor' || subscriber.role === 'admin')
+    ) {
+      allowedAudiences.add('students');
+      allowedAudiences.add('supervisors');
+    }
+
+    const visible = cachedBotAnnouncements
+      .filter((a) => allowedAudiences.has(a.audienceType || 'general'))
+      .slice(0, 4);
+
+    if (visible.length === 0) {
+      return (
+        `📢 <b>آخر الإعلانات — تخرج دفعة التمريض 2027</b>\n\n` +
+        `لا توجد إعلانات منشورة حالياً. ستصلك الإشعارات هنا فور نشر أي إعلان جديد من الإدارة.`
+      );
+    }
+
+    const itemsText = visible
+      .map((a, idx) => {
+        const badge =
+          a.audienceType === 'supervisors'
+            ? '🛡️ [إعلان المشرفين]'
+            : a.audienceType === 'students'
+            ? '🎓 [إعلان الطلاب]'
+            : '🌐 [إعلان عام]';
+        return (
+          `${idx + 1}. ${badge} <b>${a.title}</b>\n` +
+          `${a.content}\n` +
+          `📅 <i>${a.publishDate}${a.publishTime ? ` (${a.publishTime})` : ''}</i>`
+        );
+      })
+      .join('\n\n━━━━━━━━━━━━━━\n\n');
+
+    return `📢 <b>آخر الإعلانات المنشورة — تخرج دفعة التمريض 2027</b>\n\n${itemsText}`;
+  }
+
+  function buildEventsScheduleHtml(): string {
+    return (
+      `📅 <b>مواعيد الحفلات والفعاليات — تخرج دفعة التمريض 2027</b>\n\n` +
+      `🩺 <b>1. فعالية حفلة السكراب (Scrub Party):</b>\n` +
+      `• <b>التاريخ:</b> السبت 12 / 12 / 2026\n` +
+      `• <b>التوقيت:</b> الساعة 09:00 صباحاً\n` +
+      `• <b>المكان:</b> مسرح تفاحة المصور — بغداد\n` +
+      `• <b>التصوير الرسمي:</b> المصور باقر حسن\n` +
+      `• <b>الزي المعتمد:</b> السكراب الطبي المعتمد للدفعة\n\n` +
+      `🎓 <b>2. حفل التخرج الرسمي (Official Graduation 2027):</b>\n` +
+      `• سيتم الإعلان عن الموعد والمكان النهائي عبر الموقع الرسمي وهذا البوت فور اعتماده من اللجنة التنظيمية.\n\n` +
+      `✨ يمكنك متابعة العد التنازلي اللحظي عبر الموقع الرسمي.`
+    );
+  }
+
+  function buildGraduationSongsHtml(): string {
+    return (
+      `🎵 <b>مكتبة أغاني التخرج — دفعة التمريض 2027</b>\n\n` +
+      `استمع إلى أجمل أغاني وأناشيد التخرج المخصصة لدفعة التمريض 2027 مباشرة عبر المشغل الصوتي الفاخر في الموقع:\n\n` +
+      `• تشغيل مباشر بجودة عالية مع إمكانية التحميل\n` +
+      `• قوائم مصنفة: أغاني التخرج، أجواء الحفل، الأناشيد، والإيقاعات الحماسية\n\n` +
+      `اضغط على الزر أدناه لفتح مكتبة الأغاني في الموقع 👇`
+    );
+  }
+
+  function buildPhotoGalleryHtml(): string {
+    return (
+      `📸 <b>معرض الصور والذكريات — دفعة التمريض 2027</b>\n\n` +
+      `تابع ألبومات صور حفلة السكراب، لقطات فريق التنظيم، بوسترات التخرج، واستوديو ترندات التخرج بالذكاء الاصطناعي (AI):\n\n` +
+      `• ألبومات عالية الدقة قابلة للتحميل\n` +
+      `• إمكانية مشاركة صورك التذكارية لاعتمادها في المعرض العام\n\n` +
+      `اضغط على الزر أدناه لفتح معرض الصور في الموقع 👇`
+    );
+  }
+
+  function upsertTelegramSubscriberFromBot(params: {
     chatId: string;
     username?: string;
     firstName?: string;
     lastName?: string;
     status: 'active' | 'unsubscribed' | 'blocked_by_user';
     startPayload?: string;
-  }): ServerTelegramSubscriber {
+    markWelcomeSent?: boolean;
+  }): {
+    subscriber: ServerTelegramSubscriber;
+    linkedTokenRecord?: ServerTelegramLinkToken;
+    tokenError?: string;
+    wasNewlySubscribedOrReactivated: boolean;
+  } {
     const cleanChatId = String(params.chatId).trim();
     const existing = serverTelegramSubs.get(cleanChatId);
     const nowIso = new Date().toISOString();
@@ -717,19 +972,82 @@ CRITICAL IDENTITY & QUALITY RULES:
       existing?.fullName ||
       (params.username ? `@${params.username.replace(/^@/, '')}` : `مشترك تيليجرام #${cleanChatId.slice(-4)}`);
 
-    // Preserve verified role if already verified by Admin; never allow self-escalation to supervisor
+    let linkedTokenRecord: ServerTelegramLinkToken | undefined;
+    let tokenError: string | undefined;
+
+    // Check if startPayload contains a Deep-Link Token (e.g., LINK_<hex> or NUR-...)
+    const rawPayload = String(params.startPayload || '').trim();
+    if (rawPayload && (rawPayload.startsWith('LINK_') || rawPayload.startsWith('NUR-'))) {
+      const tokenCandidate = serverTelegramTokens.get(rawPayload);
+      if (!tokenCandidate) {
+        tokenError = 'رمز الربط غير صالح أو منتهي الصلاحية. يرجى الضغط على «ربط حسابي بتيليجرام» من داخل الموقع مجدداً.';
+      } else if (tokenCandidate.used && tokenCandidate.usedByChatId !== cleanChatId) {
+        tokenError = 'تم استخدام رابط الربط هذا مسبقاً. يرجى توليد رابط ربط جديد من حسابك في الموقع.';
+      } else if (new Date(tokenCandidate.expiresAt).getTime() < Date.now()) {
+        tokenError = 'انتهت صلاحية رابط الربط المؤقت. يرجى الضغط على «ربط حسابي بتيليجرام» من داخل الموقع لتوليد رابط جديد.';
+      } else {
+        tokenCandidate.used = true;
+        tokenCandidate.usedByChatId = cleanChatId;
+        tokenCandidate.usedAt = nowIso;
+        serverTelegramTokens.set(rawPayload, tokenCandidate);
+        saveServerTelegramTokens(serverTelegramTokens);
+        linkedTokenRecord = tokenCandidate;
+      }
+    }
+
+    const wasNewlySubscribedOrReactivated =
+      !existing ||
+      existing.status !== 'active' ||
+      !existing.welcomeSentAt ||
+      Boolean(linkedTokenRecord);
+
+    // Determine verified role:
+    // - If a valid deep-link token was just redeemed, bind to the user's true database role!
+    // - Else if existing record already had a verified role, preserve it.
+    // - Otherwise, anonymous /start users are registered strictly as 'public' (مشترك عام فقط)
+    let resolvedRole: 'public' | 'student' | 'supervisor' | 'admin' = 'public';
+    let isVerifiedRole = false;
+    let roleVerifiedByAdmin = false;
+    let resolvedUserId = existing?.userId || `tg-public-${cleanChatId}`;
+    let resolvedFullName = displayFullName;
+    let resolvedStudentId = existing?.studentId;
+    let resolvedStudentNumber = existing?.studentNumber;
+    let autoSubscribedViaStart = existing ? existing.autoSubscribedViaStart : true;
+
+    if (linkedTokenRecord) {
+      resolvedRole = linkedTokenRecord.role;
+      isVerifiedRole = true;
+      roleVerifiedByAdmin =
+        linkedTokenRecord.role === 'supervisor' || linkedTokenRecord.role === 'admin';
+      resolvedUserId = linkedTokenRecord.userId;
+      resolvedFullName = linkedTokenRecord.fullName || displayFullName;
+      resolvedStudentId = linkedTokenRecord.studentId;
+      resolvedStudentNumber = linkedTokenRecord.studentNumber;
+      autoSubscribedViaStart = false;
+    } else if (existing?.isVerifiedRole || existing?.roleVerifiedByAdmin) {
+      resolvedRole = existing.role;
+      isVerifiedRole = true;
+      roleVerifiedByAdmin = Boolean(existing.roleVerifiedByAdmin);
+      resolvedUserId = existing.userId;
+      resolvedFullName = existing.fullName || displayFullName;
+    }
+
     const record: ServerTelegramSubscriber = {
       id: existing?.id || `tg-sub-${cleanChatId}`,
       chatId: cleanChatId,
       telegramUsername: params.username?.replace(/^@/, '') || existing?.telegramUsername,
       telegramFirstName: params.firstName || existing?.telegramFirstName || 'مشترك الدفعة',
-      userId: existing?.userId || `tg-auto-${cleanChatId}`,
-      studentId: existing?.studentId,
-      studentNumber: existing?.studentNumber,
-      fullName: existing?.roleVerifiedByAdmin ? existing.fullName : displayFullName,
-      role: existing?.roleVerifiedByAdmin ? existing.role : 'student',
-      roleVerifiedByAdmin: Boolean(existing?.roleVerifiedByAdmin),
-      autoSubscribedViaStart: existing ? existing.autoSubscribedViaStart : true,
+      userId: resolvedUserId,
+      studentId: resolvedStudentId,
+      studentNumber: resolvedStudentNumber,
+      fullName: resolvedFullName,
+      role: resolvedRole,
+      isVerifiedRole,
+      roleVerifiedByAdmin,
+      autoSubscribedViaStart,
+      welcomeSentAt: params.markWelcomeSent
+        ? nowIso
+        : existing?.welcomeSentAt,
       status: params.status,
       notificationsEnabled: params.status === 'active',
       linkedAt: existing?.linkedAt || nowIso,
@@ -738,7 +1056,12 @@ CRITICAL IDENTITY & QUALITY RULES:
 
     serverTelegramSubs.set(cleanChatId, record);
     saveServerTelegramSubscribers(serverTelegramSubs);
-    return record;
+    return {
+      subscriber: record,
+      linkedTokenRecord,
+      tokenError,
+      wasNewlySubscribedOrReactivated,
+    };
   }
 
   const dispatchedIdempotencyKeys = new Map<
@@ -759,27 +1082,38 @@ CRITICAL IDENTITY & QUALITY RULES:
     text: string,
     parseMode = 'HTML',
     maxRetries = 1,
-    options?: { imageUrl?: string; linkUrl?: string }
+    options?: {
+      imageUrl?: string;
+      linkUrl?: string;
+      customReplyMarkup?: Record<string, any>;
+    }
   ): Promise<{ ok: boolean; isBlockedByUser: boolean; errorDescription?: string }> {
     const cleanImageUrl = String(options?.imageUrl || '').trim();
     const cleanLinkUrl = String(options?.linkUrl || '').trim();
 
     const replyMarkup =
-      cleanLinkUrl && cleanLinkUrl.startsWith('http')
+      options?.customReplyMarkup ||
+      (cleanLinkUrl && cleanLinkUrl.startsWith('http')
         ? {
             inline_keyboard: [
               [
                 {
-                  text: '🔗 فتح الرابط المرفق في المنصة',
+                  text: '🔗 فتح الإعلان في الموقع الرسمي',
                   url: cleanLinkUrl,
+                },
+              ],
+              [
+                {
+                  text: '🌐 زيارة موقع تخرج التمريض 2027',
+                  url: DEFAULT_SITE_URL,
                 },
               ],
             ],
           }
-        : undefined;
+        : undefined);
 
     // If a valid https image URL is attached and caption fits within Telegram limits, try sendPhoto first
-    if (cleanImageUrl.startsWith('https://') && text.length <= 1000) {
+    if (cleanImageUrl.startsWith('https://') && text.length <= 1020) {
       try {
         const photoUrl = `https://api.telegram.org/bot${botToken}/sendPhoto`;
         const photoPayload: Record<string, any> = {
@@ -858,92 +1192,408 @@ CRITICAL IDENTITY & QUALITY RULES:
   }
 
   async function processIncomingTelegramUpdate(update: any, botToken: string) {
+    if (!update) return null;
+
+    // Prevent duplicate processing of the same Telegram update_id
+    const updateId = Number(update.update_id);
+    if (updateId && processedWebhookUpdateIds.has(updateId)) {
+      return null;
+    }
+    if (updateId) {
+      processedWebhookUpdateIds.add(updateId);
+      if (processedWebhookUpdateIds.size > 1000) {
+        const firstId = processedWebhookUpdateIds.values().next().value;
+        if (firstId !== undefined) processedWebhookUpdateIds.delete(firstId);
+      }
+    }
+
+    const coverImageUrl =
+      (process.env.TELEGRAM_BOT_COVER_URL || '').trim() ||
+      `${DEFAULT_SITE_URL}/assets/luxury-hero-scene.png`;
+
+    // 1. Handle Interactive Button Clicks (callback_query)
+    if (update.callback_query) {
+      const cb = update.callback_query;
+      const cbId = cb.id;
+      const chatId = String(cb.message?.chat?.id || cb.from?.id || '');
+      const data = String(cb.data || '').trim();
+
+      if (botToken && botToken !== 'YOUR_TELEGRAM_BOT_TOKEN' && cbId) {
+        fetch(`https://api.telegram.org/bot${botToken}/answerCallbackQuery`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ callback_query_id: cbId }),
+        }).catch(() => {});
+      }
+
+      if (!chatId || !botToken || botToken === 'YOUR_TELEGRAM_BOT_TOKEN') {
+        return null;
+      }
+
+      const existingSub = serverTelegramSubs.get(chatId);
+
+      if (data === 'bot_latest_news') {
+        const newsHtml = buildLatestAnnouncementsHtml(existingSub);
+        await sendSingleTelegramMessageWithRetry(botToken, chatId, newsHtml, 'HTML', 1, {
+          customReplyMarkup: {
+            inline_keyboard: [
+              [{ text: '🌐 فتح جميع الإعلانات في الموقع', url: `${DEFAULT_SITE_URL}/#announcements` }],
+              [{ text: '🔙 القائمة الرئيسية', callback_data: 'bot_main_menu' }],
+            ],
+          },
+        });
+      } else if (data === 'bot_events_schedule') {
+        const eventsHtml = buildEventsScheduleHtml();
+        await sendSingleTelegramMessageWithRetry(botToken, chatId, eventsHtml, 'HTML', 1, {
+          customReplyMarkup: {
+            inline_keyboard: [
+              [{ text: '⏳ متابعة العد التنازلي في الموقع', url: DEFAULT_SITE_URL }],
+              [{ text: '🔙 القائمة الرئيسية', callback_data: 'bot_main_menu' }],
+            ],
+          },
+        });
+      } else if (data === 'bot_graduation_songs') {
+        const songsHtml = buildGraduationSongsHtml();
+        await sendSingleTelegramMessageWithRetry(botToken, chatId, songsHtml, 'HTML', 1, {
+          customReplyMarkup: {
+            inline_keyboard: [
+              [{ text: '🎵 فتح مكتبة أغاني التخرج', url: `${DEFAULT_SITE_URL}/#music` }],
+              [{ text: '🔙 القائمة الرئيسية', callback_data: 'bot_main_menu' }],
+            ],
+          },
+        });
+      } else if (data === 'bot_photo_gallery') {
+        const galleryHtml = buildPhotoGalleryHtml();
+        await sendSingleTelegramMessageWithRetry(botToken, chatId, galleryHtml, 'HTML', 1, {
+          customReplyMarkup: {
+            inline_keyboard: [
+              [{ text: '📸 فتح معرض الصور في الموقع', url: `${DEFAULT_SITE_URL}/#gallery` }],
+              [{ text: '🔙 القائمة الرئيسية', callback_data: 'bot_main_menu' }],
+            ],
+          },
+        });
+      } else if (data === 'bot_stop_notifications') {
+        const { subscriber } = upsertTelegramSubscriberFromBot({
+          chatId,
+          username: cb.from?.username,
+          firstName: cb.from?.first_name,
+          lastName: cb.from?.last_name,
+          status: 'unsubscribed',
+        });
+        await sendSingleTelegramMessageWithRetry(
+          botToken,
+          chatId,
+          `🔕 <b>تم إيقاف الإشعارات مؤقتاً بناءً على طلبك.</b>\n\nيمكنك إعادة تفعيل الاشتراك في أي وقت بإرسال الأمر /start أو الضغط على الزر أدناه:`,
+          'HTML',
+          1,
+          {
+            customReplyMarkup: {
+              inline_keyboard: [
+                [{ text: '🔔 إعادة تفعيل الإشعارات', callback_data: 'bot_reactivate_notifications' }],
+                [{ text: '🌐 زيارة الموقع', url: DEFAULT_SITE_URL }],
+              ],
+            },
+          }
+        );
+        return subscriber;
+      } else if (data === 'bot_reactivate_notifications' || data === 'bot_main_menu') {
+        const { subscriber } = upsertTelegramSubscriberFromBot({
+          chatId,
+          username: cb.from?.username,
+          firstName: cb.from?.first_name,
+          lastName: cb.from?.last_name,
+          status: 'active',
+          markWelcomeSent: true,
+        });
+        const welcomeHtml = buildOfficialWelcomeHtml();
+        await sendSingleTelegramMessageWithRetry(botToken, chatId, welcomeHtml, 'HTML', 1, {
+          imageUrl: coverImageUrl,
+          customReplyMarkup: getBotInteractiveInlineKeyboard(DEFAULT_SITE_URL),
+        });
+        return subscriber;
+      }
+
+      return existingSub || null;
+    }
+
+    // 2. Handle Text Commands (/start, /help, /stop, /news)
     const message = update?.message || update?.edited_message;
     if (!message || !message.chat?.id) return null;
 
     const chatId = String(message.chat.id);
-    const username = message.from?.username ? `@${message.from.username}` : '';
     const firstName = message.from?.first_name || 'زميلنا العزيز';
     const lastName = message.from?.last_name || '';
     const rawText = String(message.text || '').trim();
 
-    let replyText = '';
+    if (!rawText) return null;
+
     let subscriberRecord: ServerTelegramSubscriber | null = null;
 
     if (rawText.startsWith('/start') || rawText.startsWith('/subscribe')) {
       const startArg = rawText.replace(/^\/(start|subscribe)/i, '').trim();
-      subscriberRecord = upsertAutoTelegramSubscriber({
+      const {
+        subscriber,
+        linkedTokenRecord,
+        tokenError,
+        wasNewlySubscribedOrReactivated,
+      } = upsertTelegramSubscriberFromBot({
         chatId,
         username: message.from?.username,
         firstName,
         lastName,
         status: 'active',
         startPayload: startArg,
+        markWelcomeSent: true,
       });
+      subscriberRecord = subscriber;
 
-      replyText =
-        `مرحباً بك يا <b>${firstName}</b> في البوت الرسمي لمنصة <b>تخرج دفعة التمريض 2027</b> 🩺🎓✨\n\n` +
-        `✅ <b>تم تفعيل اشتراكك تلقائياً بنجاح!</b>\n` +
-        `لا تحتاج إلى إدخال أو نسخ أي رمز يدوي — تم تسجيل معرف المحادثة الخاص بك (<code>${chatId}</code>) في قاعدة بيانات المنصة لتصلك الإعلانات والتنبيهات الرسمية فور صدورها.\n\n` +
-        `📌 <b>نبذة عن البوت:</b>\n` +
-        `يرسل هذا البوت إعلانات الدفعة، مواعيد حفلة السكراب (12/12/2026 — مسرح تفاحة)، والتنويهات المهمة من لجنة التنظيم.\n\n` +
-        `⚙️ <b>أوامر التحكم السريعة:</b>\n` +
-        `• /start — تفعيل أو إعادة تفعيل الاشتراك في الإشعارات\n` +
-        `• /stop — إيقاف استلام الإشعارات في أي وقت\n` +
-        `• /status — عرض حالة اشتراكك ومعرف المحادثة`;
-    } else if (rawText.startsWith('/stop') || rawText.startsWith('/unsubscribe')) {
-      subscriberRecord = upsertAutoTelegramSubscriber({
+      let linkedNotice = '';
+      if (linkedTokenRecord) {
+        const roleLabel =
+          linkedTokenRecord.role === 'admin'
+            ? 'مدير النظام (Admin)'
+            : linkedTokenRecord.role === 'supervisor'
+            ? 'مشرف موثق (Supervisor)'
+            : 'طالب مسجل في الدفعة (Student)';
+        linkedNotice =
+          `✅ <b>تم ربط حسابك بالموقع بنجاح!</b>\n` +
+          `👤 الاسم: <b>${linkedTokenRecord.fullName}</b>\n` +
+          `🛡️ الفئة المعتمدة: <b>${roleLabel}</b>`;
+      } else if (tokenError) {
+        linkedNotice = `⚠️ <b>تنبيه ربط الحساب:</b> ${tokenError}`;
+      } else if (!subscriber.isVerifiedRole) {
+        linkedNotice =
+          `ℹ️ <b>حالة الاشتراك:</b> مشترك عام (تصلك الإعلانات العامة).\n` +
+          `🔗 لاستلام الإعلانات الخاصة بالطلاب أو المشرفين، اضغط على زر <b>«ربط حسابي بتيليجرام»</b> من داخل حسابك في الموقع.`;
+      }
+
+      // Send welcome message when starting/reactivating subscription or linking account
+      if (botToken && botToken !== 'YOUR_TELEGRAM_BOT_TOKEN') {
+        if (wasNewlySubscribedOrReactivated || rawText.startsWith('/start')) {
+          const welcomeHtml = buildOfficialWelcomeHtml(linkedNotice);
+          await sendSingleTelegramMessageWithRetry(botToken, chatId, welcomeHtml, 'HTML', 1, {
+            imageUrl: coverImageUrl,
+            customReplyMarkup: getBotInteractiveInlineKeyboard(DEFAULT_SITE_URL),
+          });
+        }
+      }
+      return subscriberRecord;
+    }
+
+    if (rawText.startsWith('/stop') || rawText.startsWith('/unsubscribe')) {
+      const { subscriber } = upsertTelegramSubscriberFromBot({
         chatId,
         username: message.from?.username,
         firstName,
         lastName,
         status: 'unsubscribed',
       });
+      subscriberRecord = subscriber;
 
-      replyText =
-        `🔕 <b>تم إيقاف اشتراكك في إشعارات بوت تخرج دفعة التمريض 2027 بنجاح.</b>\n\n` +
-        `لن تصلك إشعارات جديدة حالياً. يمكنك إعادة تفعيل اشتراكك في أي وقت بضغطة واحدة عبر إرسال الأمر:\n` +
-        `/start`;
-    } else if (rawText.startsWith('/status')) {
-      const currentSub = serverTelegramSubs.get(chatId);
-      const isSubActive = !currentSub || currentSub.status === 'active';
-      replyText =
-        `📊 <b>حالة اشتراكك في بوت تخرج دفعة التمريض 2027:</b>\n\n` +
-        `• الاسم: <b>${firstName} ${lastName}</b> ${username}\n` +
-        `• معرف المحادثة (Chat ID): <code>${chatId}</code>\n` +
-        `• الحالة: ${isSubActive ? '<b>مفعّل ونشط لاستلام الإشعارات ✅</b>' : '<b>متوقف مؤقتاً (أرسل /start للتفعيل) 🔕</b>'}`;
-    } else if (rawText.startsWith('/help')) {
-      replyText =
-        `🩺 <b>مساعدة بوت تخرج دفعة التمريض 2027</b>\n\n` +
-        `• يتم تفعيل اشتراكك تلقائياً بمجرد الضغط على /start دون الحاجة لنسخ أي رمز.\n` +
-        `• لإيقاف الإشعارات أرسل: /stop\n` +
-        `• لإعادة تفعيل الإشعارات أرسل: /start\n` +
-        `• لعرض حالة اشتراكك أرسل: /status`;
-    } else {
-      // Any message from a user who hasn't unsubscribed ensures they are registered
-      const existing = serverTelegramSubs.get(chatId);
-      if (!existing) {
-        subscriberRecord = upsertAutoTelegramSubscriber({
-          chatId,
-          username: message.from?.username,
-          firstName,
-          lastName,
-          status: 'active',
+      if (botToken && botToken !== 'YOUR_TELEGRAM_BOT_TOKEN') {
+        const stopHtml =
+          `🔕 <b>تم إيقاف الإشعارات مؤقتاً بنجاح.</b>\n\n` +
+          `لن تصلك إشعارات جديدة حالياً. يمكنك إعادة تفعيل اشتراكك في أي وقت عبر إرسال الأمر:\n` +
+          `/start`;
+        await sendSingleTelegramMessageWithRetry(botToken, chatId, stopHtml, 'HTML', 1, {
+          customReplyMarkup: {
+            inline_keyboard: [
+              [{ text: '🔔 إعادة تفعيل الإشعارات', callback_data: 'bot_reactivate_notifications' }],
+              [{ text: '🌐 زيارة الموقع', url: DEFAULT_SITE_URL }],
+            ],
+          },
         });
       }
-      replyText =
-        `أهلاً بك يا <b>${firstName}</b> في بوت تخرج دفعة التمريض 2027 🩺🎓\n` +
-        `حالة اشتراكك في الإشعارات: <b>مفعّل تلقائياً ✅</b>\n` +
-        `• لإيقاف الإشعارات أرسل: /stop\n` +
-        `• لإعادة التفعيل أرسل: /start`;
+      return subscriberRecord;
     }
 
-    if (botToken && botToken !== 'YOUR_TELEGRAM_BOT_TOKEN' && replyText) {
-      await sendSingleTelegramMessageWithRetry(botToken, chatId, replyText, 'HTML', 1);
+    if (rawText.startsWith('/news')) {
+      const existingSub = serverTelegramSubs.get(chatId);
+      if (botToken && botToken !== 'YOUR_TELEGRAM_BOT_TOKEN') {
+        const newsHtml = buildLatestAnnouncementsHtml(existingSub);
+        await sendSingleTelegramMessageWithRetry(botToken, chatId, newsHtml, 'HTML', 1, {
+          customReplyMarkup: getBotInteractiveInlineKeyboard(DEFAULT_SITE_URL),
+        });
+      }
+      return existingSub || null;
     }
 
-    return subscriberRecord;
+    if (rawText.startsWith('/help')) {
+      const existingSub = serverTelegramSubs.get(chatId);
+      const roleStatusText = existingSub?.isVerifiedRole
+        ? `مرتبط بحساب موثق (${
+            existingSub.role === 'admin'
+              ? 'مدير النظام'
+              : existingSub.role === 'supervisor'
+              ? 'مشرف'
+              : 'طالب'
+          })`
+        : 'مشترك عام (اضغط «ربط حسابي بتيليجرام» في الموقع لتوثيق دورك كطالب أو مشرف)';
+
+      const helpHtml =
+        `🩺 <b>مركز المساعدة — بوت تخرج دفعة التمريض 2027</b>\n\n` +
+        `<b>الأوامر المتاحة في البوت:</b>\n` +
+        `• /start — بدء الاشتراك أو إعادة تفعيل الإشعارات\n` +
+        `• /news — عرض آخر الإعلانات المنشورة\n` +
+        `• /help — عرض قائمة المساعدة والأزرار التفاعلية\n` +
+        `• /stop — إيقاف الإشعارات مؤقتاً\n\n` +
+        `🔖 <b>معرف المحادثة (Chat ID):</b> <code>${chatId}</code>\n` +
+        `🛡️ <b>حالة حسابك:</b> ${roleStatusText}`;
+
+      if (botToken && botToken !== 'YOUR_TELEGRAM_BOT_TOKEN') {
+        await sendSingleTelegramMessageWithRetry(botToken, chatId, helpHtml, 'HTML', 1, {
+          customReplyMarkup: getBotInteractiveInlineKeyboard(DEFAULT_SITE_URL),
+        });
+      }
+      return existingSub || null;
+    }
+
+    // For any other text message: do NOT repeat the welcome message on every update.
+    // Ensure user exists in database if never seen before, and send a concise navigation prompt.
+    let existing = serverTelegramSubs.get(chatId);
+    if (!existing) {
+      const created = upsertTelegramSubscriberFromBot({
+        chatId,
+        username: message.from?.username,
+        firstName,
+        lastName,
+        status: 'active',
+        markWelcomeSent: true,
+      });
+      existing = created.subscriber;
+      if (botToken && botToken !== 'YOUR_TELEGRAM_BOT_TOKEN') {
+        await sendSingleTelegramMessageWithRetry(
+          botToken,
+          chatId,
+          buildOfficialWelcomeHtml(),
+          'HTML',
+          1,
+          {
+            imageUrl: coverImageUrl,
+            customReplyMarkup: getBotInteractiveInlineKeyboard(DEFAULT_SITE_URL),
+          }
+        );
+      }
+      return existing;
+    }
+
+    if (botToken && botToken !== 'YOUR_TELEGRAM_BOT_TOKEN') {
+      await sendSingleTelegramMessageWithRetry(
+        botToken,
+        chatId,
+        `🎓 يمكنك استخدام الأزرار التفاعلية أدناه أو إرسال أحد الأوامر:\n/news — آخر الإعلانات\n/help — المساعدة\n/stop — إيقاف الإشعارات`,
+        'HTML',
+        1,
+        {
+          customReplyMarkup: getBotInteractiveInlineKeyboard(DEFAULT_SITE_URL),
+        }
+      );
+    }
+
+    return existing;
   }
+
+  // 6.0 Create Single-Use Expiring Deep-Link Token for Website Account Linking («ربط حسابي بتيليجرام»)
+  app.post('/api/telegram/create-link-token', async (req, res) => {
+    const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+    const {
+      userId = '',
+      fullName = '',
+      role = 'student',
+      studentId,
+      studentNumber,
+    } = req.body || {};
+
+    const cleanUserId = String(userId || '').trim();
+    const cleanFullName = String(fullName || '').trim() || 'مستخدم المنصة';
+    const validRole: 'student' | 'supervisor' | 'admin' =
+      role === 'admin' ? 'admin' : role === 'supervisor' ? 'supervisor' : 'student';
+
+    if (!cleanUserId) {
+      res.status(400).json({
+        ok: false,
+        message: 'يرجى تسجيل الدخول في الموقع أولاً لربط حسابك بتيليجرام.',
+      });
+      return;
+    }
+
+    // Resolve botUsername via Telegram getMe if not yet cached
+    if (!cachedBotUsername && botToken && botToken !== 'YOUR_TELEGRAM_BOT_TOKEN') {
+      try {
+        const meRes: any = await fetch(`https://api.telegram.org/bot${botToken}/getMe`).then((r) =>
+          r.json()
+        );
+        if (meRes?.ok && meRes?.result?.username) {
+          cachedBotUsername = String(meRes.result.username).trim();
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    const randomHex = Array.from({ length: 16 }, () =>
+      Math.floor(Math.random() * 16).toString(16)
+    ).join('');
+    const token = `LINK_${randomHex}`;
+    const now = new Date();
+    const expires = new Date(now.getTime() + 30 * 60 * 1000); // 30 minutes validity
+
+    const record: ServerTelegramLinkToken = {
+      token,
+      userId: cleanUserId,
+      fullName: cleanFullName,
+      role: validRole,
+      studentId: studentId ? String(studentId) : undefined,
+      studentNumber: studentNumber ? Number(studentNumber) : undefined,
+      createdAt: now.toISOString(),
+      expiresAt: expires.toISOString(),
+      used: false,
+    };
+
+    serverTelegramTokens.set(token, record);
+    saveServerTelegramTokens(serverTelegramTokens);
+
+    const botUsernameToUse = cachedBotUsername || 'Nursing2027GradBot';
+    const deepLinkUrl = `https://t.me/${botUsernameToUse}?start=${token}`;
+
+    res.json({
+      ok: true,
+      token,
+      botUsername: cachedBotUsername || undefined,
+      deepLinkUrl,
+      expiresAt: record.expiresAt,
+      message: 'تم تجهيز رابط الربط الذكي بحسابك. سيفتح تطبيق Telegram الآن؛ اضغط على Start لإتمام الربط تلقائياً.',
+    });
+  });
+
+  // 6.0b Sync Published Announcements to Server Cache (for /news and «📢 آخر الإعلانات» button)
+  app.post('/api/telegram/sync-announcements', (req, res) => {
+    const { announcements = [] } = req.body || {};
+    if (Array.isArray(announcements) && announcements.length > 0) {
+      const normalized: CachedBotAnnouncement[] = announcements
+        .filter((a: any) => a && a.title && (a.status === 'published' || !a.status))
+        .map((a: any) => ({
+          id: String(a.id || ''),
+          title: String(a.title || ''),
+          content: String(a.content || a.description || ''),
+          publishDate: String(a.publishDate || a.date || ''),
+          publishTime: a.publishTime ? String(a.publishTime) : undefined,
+          publisherName: a.publisherName || a.author || 'اللجنة التنظيمية',
+          audienceType:
+            a.audienceType === 'supervisors'
+              ? 'supervisors'
+              : a.audienceType === 'students'
+              ? 'students'
+              : 'general',
+          linkUrl: a.linkUrl ? String(a.linkUrl) : undefined,
+        }));
+      if (normalized.length > 0) {
+        cachedBotAnnouncements = normalized;
+        saveCachedBotAnnouncements(normalized);
+      }
+    }
+    res.json({ ok: true, count: cachedBotAnnouncements.length });
+  });
 
   // 6.1 Check Telegram Bot Status (Never exposes TELEGRAM_BOT_TOKEN to client)
   app.get('/api/telegram/status', async (_req, res) => {
@@ -977,7 +1627,25 @@ CRITICAL IDENTITY & QUALITY RULES:
         return;
       }
 
-      // If no webhook is currently active, opportunistically poll getUpdates so /start & /stop work out-of-the-box!
+      if (meRes.result?.username) {
+        cachedBotUsername = String(meRes.result.username).trim();
+      }
+
+      // Register Official Bot Commands (/start, /news, /help, /stop) with Telegram
+      fetch(`https://api.telegram.org/bot${botToken}/setMyCommands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          commands: [
+            { command: 'start', description: 'بدء الاشتراك أو ربط الحساب وتفعيل الإشعارات' },
+            { command: 'news', description: 'عرض آخر الإعلانات المنشورة' },
+            { command: 'help', description: 'المساعدة وعرض الأزرار التفاعلية' },
+            { command: 'stop', description: 'إيقاف الإشعارات مؤقتاً' },
+          ],
+        }),
+      }).catch(() => {});
+
+      // If no webhook is currently active, opportunistically poll getUpdates so /start, /news, /help, /stop & buttons work out-of-the-box!
       const activeWebhookUrl = whRes?.result?.url || '';
       if (!activeWebhookUrl) {
         try {
@@ -1023,7 +1691,7 @@ CRITICAL IDENTITY & QUALITY RULES:
     }
   });
 
-  // 6.1b Fetch & Sync Auto-Registered Telegram Subscribers (/start & /stop)
+  // 6.1b Fetch & Sync Auto-Registered Telegram Subscribers (/start & /stop & deep-link verified roles)
   app.get('/api/telegram/subscribers', async (_req, res) => {
     const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
     if (botToken && botToken !== 'YOUR_TELEGRAM_BOT_TOKEN') {
@@ -1116,7 +1784,7 @@ CRITICAL IDENTITY & QUALITY RULES:
     }
   });
 
-  // 6.3 Send Targeted Telegram Messages (Batched + Photo/Link Support + Retry-Failed Tracking)
+  // 6.3 Send Targeted Telegram Messages (Batched + Photo/Link Support + Per-Announcement Deduplication + Retry-Failed)
   app.post('/api/telegram/send', async (req, res) => {
     const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
     const {
@@ -1126,19 +1794,31 @@ CRITICAL IDENTITY & QUALITY RULES:
       linkUrl = '',
       parseMode = 'HTML',
       idempotencyKey = '',
+      announcementId = '',
+      isRetry = false,
     } = req.body || {};
 
-    const targetIds: string[] = Array.isArray(chatIds)
+    const rawTargetIds: string[] = Array.isArray(chatIds)
       ? Array.from(new Set(chatIds.map((c: any) => String(c || '').trim()).filter(Boolean)))
       : [];
+
+    // Per-Announcement Per-User Deduplication: never send the same announcement twice to the same user
+    const cleanAnnId = String(announcementId || '').trim();
+    const alreadyDeliveredSet = cleanAnnId
+      ? deliveredAnnouncementChats.get(cleanAnnId) || new Set<string>()
+      : new Set<string>();
+
+    const targetIds = cleanAnnId && !isRetry
+      ? rawTargetIds.filter((cid) => !alreadyDeliveredSet.has(cid))
+      : rawTargetIds;
 
     if (!botToken || botToken === 'YOUR_TELEGRAM_BOT_TOKEN') {
       res.status(503).json({
         ok: false,
         sentCount: 0,
-        failedCount: targetIds.length,
+        failedCount: rawTargetIds.length,
         successfulChatIds: [],
-        failedChatIds: targetIds,
+        failedChatIds: rawTargetIds,
         blockedChatIds: [],
         message:
           'متغير البيئة TELEGRAM_BOT_TOKEN غير مهيأ على الخادم بعد. تم حفظ الإعلان وسجل الإرسال مع إمكانية إعادة المحاولة لاحقاً.',
@@ -1147,7 +1827,7 @@ CRITICAL IDENTITY & QUALITY RULES:
     }
 
     const cleanText = String(text || '').trim();
-    if (!cleanText || targetIds.length === 0) {
+    if (!cleanText || rawTargetIds.length === 0) {
       res.status(400).json({
         ok: false,
         sentCount: 0,
@@ -1156,6 +1836,20 @@ CRITICAL IDENTITY & QUALITY RULES:
         failedChatIds: [],
         blockedChatIds: [],
         message: 'لا توجد قائمة مستلمين صالحة أو نص رسالة للإرسال.',
+      });
+      return;
+    }
+
+    if (targetIds.length === 0 && rawTargetIds.length > 0) {
+      res.json({
+        ok: true,
+        deduplicated: true,
+        sentCount: rawTargetIds.length,
+        failedCount: 0,
+        successfulChatIds: rawTargetIds,
+        failedChatIds: [],
+        blockedChatIds: [],
+        message: 'تم منع إرسال نفس الإعلان مرتين لنفس المشتركين (تم الإرسال لهم مسبقاً).',
       });
       return;
     }
@@ -1185,6 +1879,8 @@ CRITICAL IDENTITY & QUALITY RULES:
     const blockedChatIds: string[] = [];
     const errors: string[] = [];
 
+    const effectiveLinkUrl = String(linkUrl || '').trim() || DEFAULT_SITE_URL;
+
     // Send in rate-limited batches of 20 messages to respect Telegram Bot API limits (30 msgs/sec)
     const BATCH_SIZE = 20;
     for (let i = 0; i < targetIds.length; i += BATCH_SIZE) {
@@ -1196,11 +1892,14 @@ CRITICAL IDENTITY & QUALITY RULES:
           cleanText,
           parseMode,
           1,
-          { imageUrl, linkUrl }
+          { imageUrl, linkUrl: effectiveLinkUrl }
         );
         if (result.ok) {
           sentCount++;
           successfulChatIds.push(chatId);
+          if (cleanAnnId) {
+            alreadyDeliveredSet.add(chatId);
+          }
         } else {
           failedCount++;
           failedChatIds.push(chatId);
@@ -1221,6 +1920,11 @@ CRITICAL IDENTITY & QUALITY RULES:
       if (i + BATCH_SIZE < targetIds.length) {
         await new Promise((r) => setTimeout(r, 850));
       }
+    }
+
+    if (cleanAnnId && successfulChatIds.length > 0) {
+      deliveredAnnouncementChats.set(cleanAnnId, alreadyDeliveredSet);
+      saveDeliveredAnnouncementMap(deliveredAnnouncementChats);
     }
 
     if (blockedChatIds.length > 0) {
@@ -1250,7 +1954,7 @@ CRITICAL IDENTITY & QUALITY RULES:
     });
   });
 
-  // 6.4 Telegram Bot Webhook Endpoint (/start, /stop, /help, /subscribe, /unsubscribe, /status)
+  // 6.4 Telegram Bot Webhook Endpoint (/start, /stop, /help, /news, callback_query)
   app.post('/api/telegram/webhook', async (req, res) => {
     const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
     const expectedSecret = (process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();

@@ -28,6 +28,9 @@ import {
   TelegramAndAnnouncementsStorage,
   AutomaticTelegramNotificationSettings,
   triggerAutomaticEventTelegramNotification,
+  syncPublishedAnnouncementsToBotServer,
+  isVerifiedStudentSubscriber,
+  isVerifiedSupervisorOrAdminSubscriber,
 } from '../services/telegramAndAnnouncementsService';
 import {
   Announcement,
@@ -45,10 +48,12 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
     firebaseUser,
     isSuperAdmin,
     isAdmin,
+    isModerator,
     canManageContent,
     saveThreeTierAnnouncement,
     removeThreeTierAnnouncement,
     markAnnouncementAsRead,
+    createTelegramLinkCodeForUser,
     linkTelegramAccountWithChatId,
     changeTelegramSubscriptionStatus,
     sendTargetedTelegramNotification,
@@ -82,6 +87,10 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [retryingLogId, setRetryingLogId] = useState<string | null>(null);
   const [isSyncingBotSubs, setIsSyncingBotSubs] = useState(false);
+  const [isCreatingDeepLink, setIsCreatingDeepLink] = useState(false);
+  const [generatedDeepLinkUrl, setGeneratedDeepLinkUrl] = useState<string | null>(
+    null
+  );
 
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error' | 'info';
@@ -132,11 +141,74 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
     const status = await fetchTelegramBotServerStatus();
     setBotStatus(status);
     await syncTelegramSubscribersFromBot();
+    await syncPublishedAnnouncementsToBotServer(announcements);
   };
 
   useEffect(() => {
     checkBotStatusAndSync();
   }, []);
+
+  useEffect(() => {
+    syncPublishedAnnouncementsToBotServer(announcements);
+  }, [announcements]);
+
+  const handleOneClickTelegramDeepLink = async () => {
+    const uid = firebaseUser?.uid || currentUser?.id || '';
+    if (!uid || !currentUser) {
+      setFeedback({
+        type: 'error',
+        text: 'يرجى تسجيل الدخول أولاً لربط حسابك وصلاحيتك الحقيقية ببوت تيليجرام.',
+      });
+      return;
+    }
+
+    setIsCreatingDeepLink(true);
+    setFeedback(null);
+    try {
+      const verifiedRole: 'student' | 'supervisor' | 'admin' =
+        isSuperAdmin || isAdmin
+          ? 'admin'
+          : isModerator
+          ? 'supervisor'
+          : 'student';
+
+      const linkedStudent = scrubStudents.find(
+        (s) =>
+          s.status === 'active' &&
+          s.isLinkedToAccount &&
+          (s.linkedUserId === uid || s.id === currentUser.linkedScrubStudentId)
+      );
+
+      const codeRec = await createTelegramLinkCodeForUser({
+        userId: uid,
+        userName: currentUser.fullName,
+        userRole: verifiedRole,
+        studentId: linkedStudent?.id,
+        studentNumber: linkedStudent?.studentNumber,
+      });
+
+      const deepUrl =
+        codeRec.deepLinkUrl ||
+        (botStatus?.botUsername
+          ? `https://t.me/${botStatus.botUsername}?start=${codeRec.code}`
+          : '');
+
+      if (deepUrl) {
+        setGeneratedDeepLinkUrl(deepUrl);
+        setFeedback({
+          type: 'success',
+          text: 'تم إنشاء رابط التوثيق المؤقت أحادي الاستخدام! اضغط على زر «المتابعة إلى تطبيق تيليجرام» ثم اضغط Start.',
+        });
+      } else {
+        setFeedback({
+          type: 'info',
+          text: `تم توليد رمز الربط المؤقت (${codeRec.code}) المرتبط بحسابك.`,
+        });
+      }
+    } finally {
+      setIsCreatingDeepLink(false);
+    }
+  };
 
   const handleToggleAutoSetting = (
     key: keyof AutomaticTelegramNotificationSettings
@@ -249,20 +321,21 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
     return true;
   });
 
-  // Calculate Target Subscriber Counts per Audience
+  // Calculate Target Subscriber Counts per Audience (strictly verified roles)
   const activeSubs = telegramSubscriptions.filter(
     (s) => s.status === 'active' && s.notificationsEnabled !== false && Boolean(s.chatId)
   );
-  const studentSubsCount = activeSubs.filter(
-    (s) => (s.role || s.category || 'student') === 'student'
+  const studentSubsCount = activeSubs.filter((s) =>
+    isVerifiedStudentSubscriber(s)
   ).length;
-  const verifiedSupervisorSubsCount = activeSubs.filter((s) => {
-    const r = s.role || s.category || 'student';
-    return (
-      r === 'admin' ||
-      (r === 'supervisor' && (s.roleVerifiedByAdmin === true || Boolean(s.userId)))
-    );
-  }).length;
+  const verifiedSupervisorSubsCount = activeSubs.filter((s) =>
+    isVerifiedSupervisorOrAdminSubscriber(s)
+  ).length;
+  const publicSubsCount = activeSubs.filter(
+    (s) =>
+      !isVerifiedStudentSubscriber(s) &&
+      !isVerifiedSupervisorOrAdminSubscriber(s)
+  ).length;
 
   const currentAudienceTargetCount =
     audienceType === 'general'
@@ -272,7 +345,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
       : verifiedSupervisorSubsCount;
 
   const botDirectUrl = botStatus?.botUsername
-    ? `https://t.me/${botStatus.botUsername}?start=nursing2027`
+    ? `https://t.me/${botStatus.botUsername}`
     : 'https://t.me/';
 
   const previewBadge =
@@ -290,14 +363,14 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
           <div className="space-y-1.5">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#D4AF37]/15 border border-[#D4AF37]/40 text-[#E5C365] text-xs font-black">
               <Bot className="w-3.5 h-3.5" />
-              <span>نظام الإعلانات والإشعارات الذكي — Telegram Bot</span>
+              <span>تطوير بوت Telegram وربطه الكامل بإعلانات موقع التخرج 2027</span>
             </div>
             <h2 className="text-xl sm:text-2xl font-black flex items-center gap-2.5 text-white">
               <Megaphone className="w-6 h-6 text-[#D4AF37]" />
-              <span>الإعلانات والإشعارات — Telegram</span>
+              <span>مركز الإشعارات — Telegram</span>
             </h2>
             <p className="text-slate-300 text-xs sm:text-sm max-w-3xl">
-              منصة موحدة لنشر الإعلانات (العامة، الطلاب، المشرفين الموثقين) مع معاينة حية للرسالة، اشتراك تلقائي بضغطة زر <code className="text-[#E5C365]">Start</code> دون رمز يدوي، ولوحة متابعة الإرسال مع إعادة محاولة الرسائل الفاشلة فقط.
+              تحكم كامل من داخل الموقع بإرسال الإعلانات والصور والروابط عبر Telegram Bot API الرسمي، مع الربط الآمن للحسابات والفئات (الجميع، الطلاب فقط، المشرفون فقط) بدون إدخال كود يدوي.
             </p>
           </div>
 
@@ -312,7 +385,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
               }`}
             >
               <Megaphone className="w-4 h-4" />
-              <span>نشر الإعلانات ({announcements.length})</span>
+              <span>نشر وإرسال الإعلانات ({announcements.length})</span>
             </button>
             <button
               type="button"
@@ -324,7 +397,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
               }`}
             >
               <BellRing className="w-4 h-4" />
-              <span>لوحة متابعة الإرسال ({notificationLogs.length})</span>
+              <span>سجل الإرسال ({notificationLogs.length})</span>
             </button>
             <button
               type="button"
@@ -341,19 +414,45 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
           </div>
         </div>
 
-        {/* Quick Bot Link & Auto-Subscribe Banner */}
+        {/* Quick Bot Link & One-Click Account Linking Banner */}
         <div className="mt-4 pt-4 border-t border-[#D4AF37]/20 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 font-bold">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>الاشتراك التلقائي بدون رمز يدوي مفعّل عبر /start</span>
+              <span>الترحيب التلقائي والأزرار التفاعلية مفعلة عبر /start</span>
             </span>
             <span className="text-slate-300 font-bold">
-              المشتركون المفعلون: <strong className="text-[#E5C365]">{activeSubs.length}</strong> (طلاب: {studentSubsCount} • مشرفون موثقون: {verifiedSupervisorSubsCount})
+              المشتركون المفعلون: <strong className="text-[#E5C365]">{activeSubs.length}</strong> (طلاب موثقون: {studentSubsCount} • مشرفون موثقون: {verifiedSupervisorSubsCount} • مشترك عام: {publicSubsCount})
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isCreatingDeepLink}
+              onClick={handleOneClickTelegramDeepLink}
+              className="px-3.5 py-1.5 rounded-lg bg-gradient-to-l from-[#E5C365] via-[#D4AF37] to-[#B38728] text-[#050B16] font-black flex items-center gap-1.5 shadow-md hover:brightness-105 transition-all"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              <span>
+                {isCreatingDeepLink
+                  ? 'جاري تجهيز رابط الربط الآمن...'
+                  : 'ربط حسابي بتيليجرام'}
+              </span>
+            </button>
+
+            {generatedDeepLinkUrl && (
+              <a
+                href={generatedDeepLinkUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black flex items-center gap-1.5 animate-pulse"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>المتابعة إلى تيليجرام والضغط على Start</span>
+              </a>
+            )}
+
             {botStatus?.botUsername && (
               <a
                 href={botDirectUrl}
@@ -362,9 +461,10 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                 className="px-3.5 py-1.5 rounded-lg bg-[#1D8A99] hover:bg-[#2BC0B4] text-white font-black flex items-center gap-1.5 transition-all"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
-                <span>فتح البوت (@{botStatus.botUsername}) والضغط على Start</span>
+                <span>فتح البوت (@{botStatus.botUsername})</span>
               </a>
             )}
+
             <button
               type="button"
               disabled={isSyncingBotSubs}
@@ -372,6 +472,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                 setIsSyncingBotSubs(true);
                 try {
                   const res = await syncTelegramSubscribersFromBot();
+                  await syncPublishedAnnouncementsToBotServer(announcements);
                   setFeedback({ type: 'info', text: res.message });
                 } finally {
                   setIsSyncingBotSubs(false);
@@ -382,7 +483,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
               <RefreshCw
                 className={`w-3.5 h-3.5 ${isSyncingBotSubs ? 'animate-spin' : ''}`}
               />
-              <span>مزامنة مشتركي Start الجدد</span>
+              <span>مزامنة المشتركين</span>
             </button>
           </div>
         </div>
@@ -416,7 +517,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
           <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4 h-fit">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-black text-slate-900 text-base">
-                {editingId ? 'تعديل الإعلان المحدد' : 'إنشاء إعلان وإشعار Telegram جديد'}
+                {editingId ? 'تعديل الإعلان المحدد' : 'لوحة إرسال الإعلانات — Telegram'}
               </h3>
               <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
                 المستهدفون: {currentAudienceTargetCount} مشترك
@@ -426,7 +527,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
             <form onSubmit={handleSaveAnnouncement} className="space-y-3.5 text-xs">
               <div>
                 <label className="block font-black text-slate-700 mb-1.5">
-                  1. اختيار نوع الإعلان والفئة المستهدفة
+                  1. اختيار الفئة المستهدفة
                 </label>
                 <div className="grid grid-cols-3 gap-2">
                   <button
@@ -439,9 +540,9 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                     }`}
                   >
                     <Globe className="w-4 h-4 mx-auto mb-1 text-sky-600" />
-                    <div>إعلان عام</div>
+                    <div>1. الجميع</div>
                     <div className="text-[10px] font-normal text-slate-500 mt-0.5">
-                      الجميع ({activeSubs.length})
+                      الكل ({activeSubs.length})
                     </div>
                   </button>
 
@@ -455,9 +556,9 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                     }`}
                   >
                     <GraduationCap className="w-4 h-4 mx-auto mb-1 text-teal-600" />
-                    <div>إعلان الطلاب</div>
+                    <div>2. الطلاب فقط</div>
                     <div className="text-[10px] font-normal text-slate-500 mt-0.5">
-                      الطلاب ({studentSubsCount})
+                      موثقون ({studentSubsCount})
                     </div>
                   </button>
 
@@ -471,18 +572,20 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                     }`}
                   >
                     <Shield className="w-4 h-4 mx-auto mb-1 text-amber-600" />
-                    <div>إعلان المشرفين</div>
+                    <div>3. المشرفون فقط</div>
                     <div className="text-[10px] font-normal text-slate-500 mt-0.5">
                       موثقون ({verifiedSupervisorSubsCount})
                     </div>
                   </button>
                 </div>
 
-                {audienceType === 'supervisors' && (
+                {audienceType !== 'general' && (
                   <div className="mt-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-bold flex items-start gap-2">
                     <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                     <span>
-                      حماية الصلاحيات مفعلة: لا يصل إعلان المشرفين لأي مستخدم عادي، بل يُرسل حصراً للمشرفين الموثقين من قبل الإدارة في قاعدة البيانات.
+                      {audienceType === 'supervisors'
+                        ? 'حماية الصلاحيات مفعلة: لا يصل هذا الإعلان إلا للمشرفين الموثقين في قاعدة البيانات (ولا يصل للمشتركين العامين أو الطلاب).'
+                        : 'حماية الصلاحيات مفعلة: يُرسل هذا الإعلان حصراً للطلاب المرتبطين بحساباتهم في الموقع (ولا يصل للمشتركين غير المرتبطين).'}
                     </span>
                   </div>
                 )}
@@ -503,7 +606,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
 
               <div>
                 <label className="block font-black text-slate-700 mb-1">
-                  3. نص الإعلان التفصيلي
+                  3. نص الرسالة
                 </label>
                 <textarea
                   rows={4}
@@ -518,7 +621,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                 <div>
                   <label className="block font-black text-slate-700 mb-1 flex items-center gap-1">
                     <Link2 className="w-3.5 h-3.5 text-sky-600" />
-                    <span>رابط خارجي اختياري</span>
+                    <span>رابط إضافي اختياري</span>
                   </label>
                   <input
                     type="text"
@@ -533,7 +636,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                 <div>
                   <label className="block font-black text-slate-700 mb-1 flex items-center gap-1">
                     <ImageIcon className="w-3.5 h-3.5 text-teal-600" />
-                    <span>رابط صورة اختيارية</span>
+                    <span>صورة اختيارية للإعلان</span>
                   </label>
                   <input
                     type="text"
@@ -592,7 +695,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                 <div className="flex items-center justify-between text-[10px] text-[#E5C365] font-black border-b border-white/10 pb-1.5">
                   <span className="flex items-center gap-1">
                     <Eye className="w-3.5 h-3.5" />
-                    معاينة شكل الرسالة في Telegram قبل الإرسال
+                    معاينة شكل الرسالة كما ستظهر في Telegram
                   </span>
                   <span>Telegram HTML Preview</span>
                 </div>
@@ -648,8 +751,8 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                     {isSubmitting
                       ? 'جاري النشر والإرسال...'
                       : editingId
-                      ? 'حفظ التعديلات وإرسال عبر Telegram'
-                      : 'نشر وإرسال عبر Telegram'}
+                      ? 'حفظ التعديلات وإرسال'
+                      : 'نشر وإرسال'}
                   </span>
                 </button>
                 {editingId && (
@@ -678,9 +781,9 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                 {(
                   [
                     { id: 'all', label: 'الكل' },
-                    { id: 'general', label: '🌐 إعلان عام' },
-                    { id: 'students', label: '🎓 إعلان الطلاب' },
-                    { id: 'supervisors', label: '🛡️ إعلان المشرفين' },
+                    { id: 'general', label: '🌐 الجميع' },
+                    { id: 'students', label: '🎓 الطلاب فقط' },
+                    { id: 'supervisors', label: '🛡️ المشرفون فقط' },
                   ] as const
                 ).map((tab) => (
                   <button
@@ -733,10 +836,10 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                           }`}
                         >
                           {aud === 'supervisors'
-                            ? '🛡️ إعلان خاص بالمشرفين'
+                            ? '🛡️ المشرفون فقط'
                             : aud === 'students'
-                            ? '🎓 إعلان خاص بالطلاب'
-                            : '🌐 إعلان عام'}
+                            ? '🎓 الطلاب فقط'
+                            : '🌐 الجميع'}
                         </span>
 
                         <span
@@ -859,13 +962,13 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
               </div>
             </div>
             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-              <div className="text-xs text-slate-500 font-bold">مجموع الرسائل الناجحة</div>
+              <div className="text-xs text-slate-500 font-bold">عدد الرسائل الناجحة</div>
               <div className="text-2xl font-black text-emerald-700 mt-1">
                 {notificationLogs.reduce((acc, l) => acc + (l.sentCount || 0), 0)}
               </div>
             </div>
             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-              <div className="text-xs text-slate-500 font-bold">الرسائل الفاشلة القابلة للإعادة</div>
+              <div className="text-xs text-slate-500 font-bold">عدد الرسائل الفاشلة</div>
               <div className="text-2xl font-black text-rose-600 mt-1">
                 {notificationLogs.reduce((acc, l) => acc + (l.failedCount || 0), 0)}
               </div>
@@ -969,21 +1072,21 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
           {/* Delivery Logs Table with Retry Failed Only */}
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
             <h3 className="font-black text-slate-900 text-base">
-              لوحة متابعة الإرسال وسجل الإشعارات السابقة
+              سجل الإرسال التفصيلي (مع زر إعادة محاولة الفاشل فقط)
             </h3>
 
             <div className="overflow-x-auto">
               <table className="w-full text-right text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-100 font-black text-slate-700">
-                    <th className="p-3">عنوان الإعلان / الإشعار</th>
+                    <th className="p-3">عنوان الإعلان</th>
                     <th className="p-3 text-center">الفئة المستهدفة</th>
                     <th className="p-3 text-center">المستهدفون</th>
-                    <th className="p-3 text-center">المرسلة بنجاح</th>
-                    <th className="p-3 text-center">الفاشلة</th>
+                    <th className="p-3 text-center">عدد الرسائل الناجحة</th>
+                    <th className="p-3 text-center">عدد الرسائل الفاشلة</th>
                     <th className="p-3 text-center">وقت الإرسال</th>
                     <th className="p-3 text-center">حالة العملية</th>
-                    <th className="p-3 text-center">إعادة محاولة الفاشلة فقط</th>
+                    <th className="p-3 text-center">إعادة محاولة الفاشل فقط</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1009,11 +1112,11 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                         </td>
                         <td className="p-3 text-center font-bold">
                           {log.targetAudience === 'all'
-                            ? '🌐 عام (الكل)'
+                            ? '🌐 الجميع'
                             : log.targetAudience === 'students'
-                            ? '🎓 الطلاب'
+                            ? '🎓 الطلاب فقط'
                             : log.targetAudience === 'supervisors'
-                            ? '🛡️ المشرفون'
+                            ? '🛡️ المشرفون فقط'
                             : log.targetAudience}
                         </td>
                         <td className="p-3 text-center font-black text-slate-800">
@@ -1059,7 +1162,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                                 }`}
                               />
                               <span>
-                                إعادة إرسال الفاشلة فقط ({log.failedChatIds?.length})
+                                إعادة محاولة الفاشل فقط ({log.failedChatIds?.length})
                               </span>
                             </button>
                           ) : (
@@ -1098,10 +1201,10 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                 <Bot className="w-6 h-6 text-sky-600" />
                 <div>
                   <h3 className="font-black text-slate-900 text-base">
-                    حالة اتصال بوت Telegram والاشتراك التلقائي السريع (/start)
+                    حالة اتصال بوت Telegram والأوامر الرسمية (/start • /help • /stop • /news)
                   </h3>
                   <p className="text-xs text-slate-500">
-                    يعمل التوكن (TELEGRAM_BOT_TOKEN) داخل الخادم حصراً ولا يظهر في الواجهة الأمامية مطلقاً.
+                    يعمل التوكن (TELEGRAM_BOT_TOKEN) داخل الخادم حصراً مع التحقق من TELEGRAM_WEBHOOK_SECRET ولا يظهر في الواجهة الأمامية مطلقاً.
                   </p>
                 </div>
               </div>
@@ -1156,7 +1259,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3.5">
               <h3 className="font-black text-slate-900 text-sm flex items-center gap-2">
                 <Link2 className="w-4 h-4 text-teal-600" />
-                <span>إضافة أو توثيق مشترك يدوياً (طالب / مشرف معتمد / أدمن)</span>
+                <span>إضافة أو توثيق مشترك من قبل الإدارة (طالب / مشرف معتمد / أدمن)</span>
               </h3>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
@@ -1182,7 +1285,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                     onChange={(e) => setNewSubRole(e.target.value as any)}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white"
                   >
-                    <option value="student">طالب (إعلانات عامة + إعلانات الطلاب)</option>
+                    <option value="student">طالب موثق (الجميع + الطلاب فقط)</option>
                     <option value="supervisor">مشرف معتمد (يستلم إعلانات المشرفين)</option>
                     <option value="admin">أدمن (جميع الإشعارات)</option>
                   </select>
@@ -1282,10 +1385,10 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                   onChange={(e) => setBroadcastTarget(e.target.value as any)}
                   className="px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white"
                 >
-                  <option value="all">جميع المشتركين ({activeSubs.length})</option>
-                  <option value="students">الطلاب فقط ({studentSubsCount})</option>
+                  <option value="all">1. الجميع ({activeSubs.length})</option>
+                  <option value="students">2. الطلاب فقط ({studentSubsCount})</option>
                   <option value="supervisors">
-                    المشرفون الموثقون فقط ({verifiedSupervisorSubsCount})
+                    3. المشرفون فقط ({verifiedSupervisorSubsCount})
                   </option>
                   <option value="admins">الأدمن فقط</option>
                 </select>
@@ -1344,19 +1447,19 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                 className="px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-black flex items-center gap-2"
               >
                 <Send className="w-4 h-4" />
-                <span>إرسال الإشعار الآن</span>
+                <span>نشر وإرسال</span>
               </button>
             </div>
           </div>
 
-          {/* Subscribers List & Supervisor Verification */}
+          {/* Subscribers List & Role Verification */}
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="font-black text-slate-900 text-sm">
-                قائمة المشتركين في بوت Telegram وإدارة توثيق المشرفين ({telegramSubscriptions.length})
+                قائمة المشتركين في بوت Telegram والتحقق من الفئات ({telegramSubscriptions.length})
               </h4>
               <span className="text-[11px] text-slate-500 font-bold">
-                كل من يضغط Start في البوت يُسجل تلقائياً كطالب، ويمكن للأدمن ترقيته إلى «مشرف موثق» لاستلام إعلانات المشرفين
+                مَن يضغط /start بدون ربط حسابه يُسجل كـ «مشترك عام فقط» ولا تصله رسائل الطلاب أو المشرفين إلا بعد ربط حسابه من الموقع أو توثيقه هنا
               </span>
             </div>
 
@@ -1374,10 +1477,8 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {telegramSubscriptions.map((sub) => {
-                    const isVerifiedSup =
-                      sub.role === 'admin' ||
-                      (sub.role === 'supervisor' &&
-                        (sub.roleVerifiedByAdmin === true || Boolean(sub.userId)));
+                    const isVerifiedSup = isVerifiedSupervisorOrAdminSubscriber(sub);
+                    const isVerifiedStu = isVerifiedStudentSubscriber(sub);
 
                     return (
                       <tr key={sub.id} className="hover:bg-slate-50">
@@ -1390,23 +1491,29 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                           )}
                         </td>
                         <td className="p-2.5 text-center text-[11px] font-bold text-slate-600">
-                          {sub.autoSubscribedViaStart
+                          {sub.userId
+                            ? 'مربوط بحساب الموقع'
+                            : sub.autoSubscribedViaStart
                             ? 'تلقائي عبر /start'
-                            : 'مربوط بالحساب'}
+                            : 'مضاف من الإدارة'}
                         </td>
                         <td className="p-2.5 text-center">
                           <span
                             className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
                               isVerifiedSup
                                 ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                                : 'bg-teal-50 text-teal-800 border border-teal-200'
+                                : isVerifiedStu
+                                ? 'bg-teal-50 text-teal-800 border border-teal-200'
+                                : 'bg-slate-100 text-slate-700 border border-slate-300'
                             }`}
                           >
                             {sub.role === 'admin'
                               ? 'أدمن النظام'
                               : isVerifiedSup
                               ? '🛡️ مشرف موثق'
-                              : '🎓 طالب'}
+                              : isVerifiedStu
+                              ? '🎓 طالب موثق'
+                              : '🌐 مشترك عام فقط'}
                           </span>
                         </td>
                         <td className="p-2.5 text-center font-mono">{sub.chatId}</td>
@@ -1471,7 +1578,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                         colSpan={6}
                         className="p-6 text-center text-slate-400 font-bold"
                       >
-                        لا يوجد مشتركون حالياً. بمجرد ضغط أي طالب أو مشرف على زر Start في البوت سيظهر هنا تلقائياً.
+                        لا يوجد مشتركون حالياً. بمجرد ضغط أي مستخدم على زر Start في البوت سيظهر هنا تلقائياً.
                       </td>
                     </tr>
                   )}

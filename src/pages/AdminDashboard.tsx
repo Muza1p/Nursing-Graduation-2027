@@ -632,7 +632,7 @@ export const AdminDashboard: React.FC = () => {
           >
             <MessageSquare className="w-3.5 h-3.5" />
             <span>
-              الإعلانات والإشعارات — Telegram (
+              مركز الإشعارات — Telegram (
               {telegramSubscriptions.filter((s) => s.status === 'active').length})
             </span>
           </button>

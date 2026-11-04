@@ -166,6 +166,7 @@ export const GraduateDashboard: React.FC = () => {
 
   // Telegram Bot Linking State
   const [myLinkCode, setMyLinkCode] = useState<string | null>(null);
+  const [myDeepLinkUrl, setMyDeepLinkUrl] = useState<string | null>(null);
   const [tgChatIdInput, setTgChatIdInput] = useState('');
   const [tgUsernameInput, setTgUsernameInput] = useState('');
   const [isLinkingTg, setIsLinkingTg] = useState(false);
@@ -173,6 +174,40 @@ export const GraduateDashboard: React.FC = () => {
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+
+  const handleOneClickConnectTelegram = async () => {
+    if (!currentUser || !currentUid) return;
+    setIsLinkingTg(true);
+    setTgFeedback(null);
+    try {
+      const res = await createTelegramLinkCodeForUser({
+        userId: currentUid,
+        userName: currentUser.fullName,
+        userRole: isAdmin
+          ? 'admin'
+          : isModerator
+          ? 'supervisor'
+          : 'student',
+        studentId: myLinkedScrubStudent?.id,
+        studentNumber: myLinkedScrubStudent?.studentNumber,
+      });
+      setMyLinkCode(res.code);
+      if (res.deepLinkUrl) {
+        setMyDeepLinkUrl(res.deepLinkUrl);
+        setTgFeedback({
+          type: 'success',
+          text: 'تم تجهيز رابط الربط المؤقت أحادي الاستخدام! اضغط على «فتح بوت تيليجرام وتأكيد الربط» ثم اضغط Start.',
+        });
+      } else {
+        setTgFeedback({
+          type: 'success',
+          text: `تم توليد رمز الربط المؤقت بنجاح (${res.code})، صالح لمدة 30 دقيقة.`,
+        });
+      }
+    } finally {
+      setIsLinkingTg(false);
+    }
+  };
 
   useEffect(() => {
     if (currentUser?.fullName) {
@@ -600,6 +635,30 @@ export const GraduateDashboard: React.FC = () => {
             </button>
           )}
           <button
+            type="button"
+            onClick={handleOneClickConnectTelegram}
+            disabled={isLinkingTg}
+            className="flex-1 lg:flex-initial px-4 py-2.5 rounded-xl bg-[#091326] hover:bg-[#10203D] text-[#E5C365] border border-[#D4AF37]/45 font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Bell className="w-4 h-4 text-[#D4AF37]" />
+            <span>
+              {myTelegramSub?.status === 'active'
+                ? 'حسابي مرتبط بتيليجرام ✓'
+                : 'ربط حسابي بتيليجرام'}
+            </span>
+          </button>
+          {myDeepLinkUrl && (
+            <a
+              href={myDeepLinkUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex-1 lg:flex-initial px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0A0D12] font-black text-xs flex items-center justify-center gap-1.5 animate-pulse"
+            >
+              <Link2 className="w-4 h-4" />
+              <span>فتح البوت والضغط على Start</span>
+            </a>
+          )}
+          <button
             onClick={() => setActiveTab('studio')}
             className="flex-1 lg:flex-initial px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#35D6C5] to-[#20b5a5] text-[#0A0D12] font-extrabold text-xs shadow-md shadow-[#35D6C5]/20 flex items-center justify-center gap-2 cursor-pointer"
           >
@@ -967,48 +1026,30 @@ export const GraduateDashboard: React.FC = () => {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
               <div className="p-4 rounded-2xl bg-[#0A0D12] border border-white/10 space-y-3">
                 <h4 className="font-black text-cyan-300">
-                  الخطوة 1: توليد رمز الربط المؤقت (آمن وخاص بحسابك)
+                  الربط التلقائي السريع بضغطة زر (بدون نسخ كود يدوياً)
                 </h4>
                 <p className="text-slate-400 leading-relaxed">
-                  اضغط لتوليد رمز ربط فريد خاص بحسابك لإرساله إلى بوت الدفعة في تيليجرام مع الأمر{' '}
-                  <code className="text-white font-mono">/start</code>.
+                  اضغط على زر «ربط حسابي بتيليجرام» ليتم توليد رمز ربط مؤقت أحادي الاستخدام مرتبط بصلاحية حسابك في الموقع وفتح البوت مباشرة عبر الرابط الذكي.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={async () => {
-                      setIsLinkingTg(true);
-                      setTgFeedback(null);
-                      try {
-                        const res = await createTelegramLinkCodeForUser({
-                          userId: currentUid,
-                          userName: currentUser.fullName,
-                          userRole: isAdmin
-                            ? 'admin'
-                            : isModerator
-                            ? 'supervisor'
-                            : 'student',
-                          studentId: myLinkedScrubStudent?.id,
-                          studentNumber: myLinkedScrubStudent?.studentNumber,
-                        });
-                        setMyLinkCode(res.code);
-                        setTgFeedback({
-                          type: 'success',
-                          text: `تم توليد رمز الربط المؤقت بنجاح (${res.code})، صالح لمدة 24 ساعة.`,
-                        });
-                      } finally {
-                        setIsLinkingTg(false);
-                      }
-                    }}
+                    onClick={handleOneClickConnectTelegram}
                     disabled={isLinkingTg}
-                    className="px-4 py-2 rounded-xl bg-cyan-400 text-[#0A0D12] font-black cursor-pointer"
+                    className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#E5C365] via-[#D4AF37] to-[#B38728] text-[#0A0D12] font-black cursor-pointer"
                   >
-                    توليد رمز الربط المؤقت
+                    {isLinkingTg ? 'جاري تجهيز الرابط...' : 'ربط حسابي بتيليجرام'}
                   </button>
-                  {myLinkCode && (
-                    <span className="px-3.5 py-2 rounded-xl bg-cyan-500/15 border border-cyan-500/40 text-cyan-200 font-mono font-black text-sm">
-                      {myLinkCode}
-                    </span>
+                  {myDeepLinkUrl && (
+                    <a
+                      href={myDeepLinkUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0A0D12] font-black flex items-center gap-1.5"
+                    >
+                      <Link2 className="w-4 h-4" />
+                      <span>فتح بوت تيليجرام وتأكيد الربط (Start)</span>
+                    </a>
                   )}
                 </div>
               </div>
