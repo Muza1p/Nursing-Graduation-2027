@@ -33,6 +33,7 @@ import { CompleteStudentProfileSection } from '../components/CompleteStudentProf
 import { SupervisorFinancialActivityCenter } from '../components/SupervisorFinancialActivityCenter';
 import { ThreeTierAnnouncementsTelegramSection } from '../components/ThreeTierAnnouncementsTelegramSection';
 import { AICenterSection } from '../components/AICenterSection';
+import { normalizeArabicName } from '../services/studentManagement';
 import {
   ShieldAlert,
   ShieldCheck,
@@ -133,6 +134,8 @@ export const AdminDashboard: React.FC = () => {
     receiptSubmissions,
     updateSupervisorPermissions,
     telegramSubscriptions,
+    addStudentPayment,
+    addScrubStudent,
   } = useApp();
   const { songs } = useMusic();
 
@@ -206,6 +209,7 @@ export const AdminDashboard: React.FC = () => {
   const [showPayModal, setShowPayModal] = useState(false);
   const [payTargetMode, setPayTargetMode] = useState<'existing' | 'advance'>('existing');
   const [payGradId, setPayGradId] = useState('');
+  const [payStudentSearchQuery, setPayStudentSearchQuery] = useState('');
   const [advanceName, setAdvanceName] = useState('');
   const [advancePhone, setAdvancePhone] = useState('');
   const [advanceStudentId, setAdvanceStudentId] = useState('');
@@ -401,8 +405,8 @@ export const AdminDashboard: React.FC = () => {
     setTimeout(() => setConfigSavedNotice(false), 3000);
   };
 
-  // Handle Payment Submit (Handles both registered students & advance pre-registered cash)
-  const handleRecordPaymentSubmit = (e: React.FormEvent) => {
+  // Handle Payment Submit (Handles both registered students in scrubStudents/graduates & new/advance students)
+  const handleRecordPaymentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setPayFeedback(null);
 
@@ -413,10 +417,83 @@ export const AdminDashboard: React.FC = () => {
 
     if (payTargetMode === 'existing') {
       if (!payGradId) {
-        setPayFeedback('يرجى اختيار الخريج من القائمة.');
+        setPayFeedback('يرجى البحث واختيار اسم الطالب من القائمة أولاً.');
         return;
       }
 
+      // Check if selected student is in the official scrubStudents roster (244+ students)
+      const matchedScrubStudent = scrubStudents.find((s) => s.id === payGradId);
+      if (matchedScrubStudent) {
+        const payRes = await addStudentPayment({
+          studentId: matchedScrubStudent.id,
+          amountIQD: payAmount,
+          paymentMethod: payMethod,
+          eventTarget: payEventTarget,
+          paymentType:
+            payStatusType === 'completed'
+              ? 'final_settlement'
+              : payStatusType === 'deposit'
+              ? 'initial_deposit'
+              : 'installment',
+          notes: payNotes.trim() || undefined,
+          isVerified: true,
+          adminConfirmExceedFee: true,
+        });
+
+        if (payRes.success) {
+          setPayFeedback(payRes.message);
+          // Also record in legacy payments if a matching graduate exists
+          const matchingGrad = graduates.find(
+            (g) =>
+              g.id === matchedScrubStudent.id ||
+              normalizeArabicName(g.fullName) ===
+                normalizeArabicName(matchedScrubStudent.fullName)
+          );
+          if (matchingGrad) {
+            recordPayment({
+              graduateId: matchingGrad.id,
+              amountIQD: payAmount,
+              eventTarget: payEventTarget,
+              method: payMethod,
+              paymentStatus: payStatusType,
+              notes: payNotes,
+            });
+          }
+
+          const receiptTx = payRes.payment
+            ? {
+                id: payRes.payment.id,
+                receiptNumber: payRes.payment.receiptNumber,
+                graduateId: matchedScrubStudent.id,
+                graduateName: matchedScrubStudent.fullName,
+                eventTarget: payEventTarget,
+                amountIQD: payRes.payment.amountIQD,
+                paymentStatus: payStatusType,
+                date: payRes.payment.date,
+                time: payRes.payment.time,
+                method: payRes.payment.paymentMethod,
+                notes: payRes.payment.notes,
+                recordedBy: payRes.payment.recordedBy,
+                isVerified: true,
+                referenceCode: payRes.payment.referenceCode,
+              }
+            : null;
+
+          setTimeout(() => {
+            setShowPayModal(false);
+            setPayFeedback(null);
+            setPayStudentSearchQuery('');
+            if (receiptTx) {
+              openReceipt(receiptTx);
+            }
+          }, 1000);
+        } else {
+          setPayFeedback(payRes.message);
+        }
+        return;
+      }
+
+      // Fallback for legacy graduate record
       const res = recordPayment({
         graduateId: payGradId,
         amountIQD: payAmount,
@@ -431,16 +508,47 @@ export const AdminDashboard: React.FC = () => {
         setTimeout(() => {
           setShowPayModal(false);
           setPayFeedback(null);
+          setPayStudentSearchQuery('');
           openReceipt(res.receipt!);
         }, 1200);
       } else {
         setPayFeedback(res.message);
       }
     } else {
-      // Advance Cash Recording for an offline student before registration
-      if (!advanceName.trim() || !advancePhone.trim()) {
-        setPayFeedback('يرجى إدخال اسم الطالب ورقم هاتفه الإلزامي للمطابقة التلقائية.');
+      // Advance Cash / New Student Recording (Phone & Student ID are completely optional!)
+      if (!advanceName.trim()) {
+        setPayFeedback('يرجى إدخال اسم الطالب فقط لإتمام التسجيل.');
         return;
+      }
+
+      // Also add or match student in scrubStudents so they appear in the official student list immediately
+      const existingInRoster = scrubStudents.find(
+        (s) =>
+          s.status === 'active' &&
+          normalizeArabicName(s.fullName) === normalizeArabicName(advanceName.trim())
+      );
+
+      if (existingInRoster) {
+        await addStudentPayment({
+          studentId: existingInRoster.id,
+          amountIQD: payAmount,
+          paymentMethod: payMethod,
+          eventTarget: payEventTarget,
+          notes: payNotes.trim() || 'دفعة مسجلة من نافذة التسجيل السريع',
+          isVerified: true,
+          adminConfirmExceedFee: true,
+        });
+      } else {
+        await addScrubStudent({
+          fullName: advanceName.trim(),
+          preferredTitle: 'nurse_m',
+          initialDepositIQD: payAmount,
+          totalFeeIQD: eventConfig.scrubFeeIQD || 35000,
+          phone: advancePhone.trim() || undefined,
+          institutionalStudentId: advanceStudentId.trim() || undefined,
+          notes: payNotes.trim() || 'طالب مضاف عبر نافذة تسجيل العربون/الكاش',
+          isDepositVerified: true,
+        });
       }
 
       const res = recordPayment({
@@ -449,13 +557,13 @@ export const AdminDashboard: React.FC = () => {
         eventTarget: payEventTarget,
         method: payMethod,
         paymentStatus: payStatusType,
-        matchingPhone: advancePhone.trim(),
+        matchingPhone: advancePhone.trim() || undefined,
         matchingStudentId: advanceStudentId.trim() || undefined,
-        notes: `${payNotes ? payNotes + ' • ' : ''}سند قبض كاش/عربون مسجل مسبقاً للطالب (${advanceName.trim()})`,
+        notes: `${payNotes ? payNotes + ' • ' : ''}سند قبض كاش/عربون للطالب (${advanceName.trim()})`,
       });
 
       if (res.success && res.receipt) {
-        setPayFeedback(`تم تسجيل السند بنجاح! سيتم ربطه تلقائياً فور تسجيل الطالب برقم ${advancePhone}.`);
+        setPayFeedback(`تم تسجيل الطالب (${advanceName.trim()}) وتثبيت الدفعة وإصدار السند بنجاح!`);
         setTimeout(() => {
           setShowPayModal(false);
           setPayFeedback(null);
@@ -463,9 +571,16 @@ export const AdminDashboard: React.FC = () => {
           setAdvancePhone('');
           setAdvanceStudentId('');
           openReceipt(res.receipt!);
-        }, 1500);
+        }, 1200);
       } else {
-        setPayFeedback(res.message);
+        setPayFeedback('تمت إضافة الطالب وتثبيت الدفعة بنجاح!');
+        setTimeout(() => {
+          setShowPayModal(false);
+          setPayFeedback(null);
+          setAdvanceName('');
+          setAdvancePhone('');
+          setAdvanceStudentId('');
+        }, 1200);
       }
     }
   };
@@ -4169,29 +4284,175 @@ export const AdminDashboard: React.FC = () => {
 
             <form onSubmit={handleRecordPaymentSubmit} className="space-y-4 text-xs">
               {payTargetMode === 'existing' ? (
-                <div>
-                  <label className="block text-white font-bold mb-1">اختر الخريج المسجل:</label>
-                  <select
-                    required
-                    value={payGradId}
-                    onChange={(e) => setPayGradId(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl bg-[#090B10] border border-white/10 text-white text-xs focus:outline-none focus:border-[#21D4C2]"
-                  >
-                    <option value="">-- اضغط لاختيار الخريج --</option>
-                    {graduates.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.displayTitle || g.fullName} ({g.phone}) - {payEventTarget === 'scrub_night' ? `متبقي السكراب: ${formatIQD(g.scrubBalanceIQD)}` : `متبقي التخرج: ${formatIQD(g.gradBalanceIQD)}`}
-                      </option>
-                    ))}
-                  </select>
+                <div className="space-y-3 p-3.5 rounded-2xl bg-[#090B10] border border-[#21D4C2]/30">
+                  {(() => {
+                    const activeRoster = scrubStudents
+                      .filter((s) => s.status === 'active')
+                      .sort((a, b) => a.studentNumber - b.studentNumber);
+                    const normQ = normalizeArabicName(payStudentSearchQuery);
+                    const filteredRoster = activeRoster.filter((s) => {
+                      if (!payStudentSearchQuery.trim()) return true;
+                      const qRaw = payStudentSearchQuery.trim();
+                      return (
+                        s.fullName.includes(qRaw) ||
+                        normalizeArabicName(s.fullName).includes(normQ) ||
+                        String(s.studentNumber) === qRaw ||
+                        `#${s.studentNumber}` === qRaw ||
+                        (s.section && s.section.includes(qRaw)) ||
+                        (s.phone && s.phone.includes(qRaw))
+                      );
+                    });
+                    const selectedStu = activeRoster.find((s) => s.id === payGradId);
+
+                    return (
+                      <>
+                        <div className="flex items-center justify-between">
+                          <label className="block text-white font-extrabold text-xs">
+                            ابحث واختر الطالب المسجل في المنظومة ({activeRoster.length} طالب/طالبة):
+                          </label>
+                          {selectedStu && (
+                            <span className="px-2 py-0.5 rounded-lg bg-[#21D4C2]/20 text-[#21D4C2] font-bold text-[10px]">
+                              المختار: ت ({selectedStu.studentNumber}) {selectedStu.fullName}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Search Input Box */}
+                        <div className="relative">
+                          <Search className="w-4 h-4 text-[#21D4C2] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={payStudentSearchQuery}
+                            onChange={(e) => setPayStudentSearchQuery(e.target.value)}
+                            placeholder="ابحث باسم الطالب أو الرقم التسلسلي أو الشعبة..."
+                            className="w-full pr-9 pl-3 py-2.5 rounded-xl bg-[#101827] border border-white/15 text-white text-xs focus:outline-none focus:border-[#21D4C2]"
+                          />
+                          {payStudentSearchQuery && (
+                            <button
+                              type="button"
+                              onClick={() => setPayStudentSearchQuery('')}
+                              className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] text-slate-400 hover:text-white"
+                            >
+                              مسح
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Quick Interactive Filtered Results List */}
+                        <div className="max-h-44 overflow-y-auto rounded-xl bg-[#101827] border border-white/10 divide-y divide-white/5">
+                          {filteredRoster.length === 0 ? (
+                            <div className="p-3 text-center text-slate-400 text-[11px]">
+                              لا يوجد طالب مطابق للبحث «{payStudentSearchQuery}». يمكنك التبديل إلى خانة «تسجيل طالب جديد / عربون» لإضافته فوراً.
+                            </div>
+                          ) : (
+                            filteredRoster.slice(0, 60).map((s) => {
+                              const isSelected = payGradId === s.id;
+                              return (
+                                <button
+                                  key={s.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setPayGradId(s.id);
+                                    if (
+                                      payEventTarget === 'scrub_night' &&
+                                      s.remainingBalanceIQD > 0
+                                    ) {
+                                      setPayAmount(s.remainingBalanceIQD);
+                                    }
+                                  }}
+                                  className={`w-full px-3 py-2 text-right flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-[#21D4C2]/20 text-white font-extrabold'
+                                      : 'hover:bg-white/5 text-slate-200'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className="px-1.5 py-0.5 rounded bg-white/10 text-[#D7B875] font-mono text-[10px] font-bold shrink-0">
+                                      ت {s.studentNumber}
+                                    </span>
+                                    <span className="truncate">{s.fullName}</span>
+                                    {s.section && (
+                                      <span className="text-[10px] text-slate-400 shrink-0">
+                                        ({s.section})
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[10px] font-mono shrink-0 flex items-center gap-2">
+                                    <span className="text-emerald-400">
+                                      مدفوع: {s.verifiedPaidIQD.toLocaleString()}
+                                    </span>
+                                    <span className="text-amber-300">
+                                      متبقي: {s.remainingBalanceIQD.toLocaleString()}
+                                    </span>
+                                  </div>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+
+                        {/* Classic Dropdown Select (Synced with Search & All Students) */}
+                        <div>
+                          <label className="block text-slate-300 font-bold mb-1 text-[11px]">
+                            أو اختر مباشرة من القائمة المنسدلة ({filteredRoster.length} نتيجة):
+                          </label>
+                          <select
+                            required
+                            value={payGradId}
+                            onChange={(e) => {
+                              const id = e.target.value;
+                              setPayGradId(id);
+                              const stu = activeRoster.find((s) => s.id === id);
+                              if (
+                                stu &&
+                                payEventTarget === 'scrub_night' &&
+                                stu.remainingBalanceIQD > 0
+                              ) {
+                                setPayAmount(stu.remainingBalanceIQD);
+                              }
+                            }}
+                            className="w-full px-3 py-2.5 rounded-xl bg-[#101827] border border-white/15 text-white text-xs focus:outline-none focus:border-[#21D4C2]"
+                          >
+                            <option value="">-- اضغط لاختيار الطالب من القائمة ({filteredRoster.length}) --</option>
+                            {filteredRoster.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                ت ({s.studentNumber}) — {s.fullName}{' '}
+                                {s.section ? `[${s.section}]` : ''} • المدفوع:{' '}
+                                {formatIQD(s.verifiedPaidIQD)} | المتبقي:{' '}
+                                {formatIQD(s.remainingBalanceIQD)}
+                              </option>
+                            ))}
+                            {graduates
+                              .filter(
+                                (g) =>
+                                  !activeRoster.some(
+                                    (s) =>
+                                      s.id === g.id ||
+                                      normalizeArabicName(s.fullName) ===
+                                        normalizeArabicName(g.fullName)
+                                  )
+                              )
+                              .map((g) => (
+                                <option key={g.id} value={g.id}>
+                                  {g.displayTitle || g.fullName} —{' '}
+                                  {payEventTarget === 'scrub_night'
+                                    ? `متبقي السكراب: ${formatIQD(g.scrubBalanceIQD)}`
+                                    : `متبقي التخرج: ${formatIQD(g.gradBalanceIQD)}`}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
               ) : (
                 <div className="space-y-3 p-3.5 rounded-2xl bg-[#090B10] border border-amber-500/30">
                   <div className="text-[11px] text-amber-300 font-bold">
-                    بيانات الطالب الذي دفع نقداً قبل إنشاء حسابه في الموقع (المطابقة برقم الهاتف):
+                    تسجيل طالب جديد أو عربون كاش مسبق (الاسم فقط مطلوب، ورقم الموبايل أو القيد اختياري تماماً):
                   </div>
                   <div>
-                    <label className="block text-white font-bold mb-1">اسم الطالب الرباعي: *</label>
+                    <label className="block text-white font-bold mb-1">اسم الطالب الكامل: *</label>
                     <input
                       type="text"
                       required
@@ -4203,24 +4464,27 @@ export const AdminDashboard: React.FC = () => {
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-white font-bold mb-1">رقم الهاتف (للمطابقة التلقائية): *</label>
+                      <label className="block text-slate-300 font-bold mb-1">
+                        رقم الموبايل أو أي ملاحظة (اختياري):
+                      </label>
                       <input
-                        type="tel"
-                        required
+                        type="text"
                         value={advancePhone}
                         onChange={(e) => setAdvancePhone(e.target.value)}
-                        placeholder="077XXXXXXXX"
-                        className="w-full px-3 py-2 rounded-xl bg-[#101827] border border-white/10 text-white font-mono"
+                        placeholder="اختياري — يمكن تركه فارغاً أو كتابة أي شيء"
+                        className="w-full px-3 py-2 rounded-xl bg-[#101827] border border-white/10 text-white"
                       />
                     </div>
                     <div>
-                      <label className="block text-white font-bold mb-1">رقم القيد (اختياري):</label>
+                      <label className="block text-slate-300 font-bold mb-1">
+                        رقم القيد أو الشعبة (اختياري):
+                      </label>
                       <input
                         type="text"
                         value={advanceStudentId}
                         onChange={(e) => setAdvanceStudentId(e.target.value)}
-                        placeholder="NUR-2027-..."
-                        className="w-full px-3 py-2 rounded-xl bg-[#101827] border border-white/10 text-white font-mono"
+                        placeholder="اختياري — يمكن تركه فارغاً أو كتابة أي شيء"
+                        className="w-full px-3 py-2 rounded-xl bg-[#101827] border border-white/10 text-white"
                       />
                     </div>
                   </div>
@@ -4324,19 +4588,20 @@ export const AdminDashboard: React.FC = () => {
       {showAddGradModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in">
           <div className="w-full max-w-md rounded-3xl bg-[#101827] border border-white/10 p-6 shadow-2xl space-y-4">
-            <h3 className="text-lg font-bold text-white">إضافة خريج جديد يدوياً</h3>
+            <h3 className="text-lg font-bold text-white">إضافة طالب / خريج جديد يدوياً</h3>
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
+                if (!newGradName.trim()) return;
                 const scrubDue = eventConfig.scrubFeeIQD || 35000;
                 const gradDue = eventConfig.officialGradFeeIQD || 50000;
                 const totalDue = scrubDue + gradDue;
                 const newGrad: Graduate = {
                   id: 'grad-' + Date.now(),
                   fullName: newGradName.trim(),
-                  email: newGradEmail.trim(),
-                  phone: newGradPhone.trim(),
-                  studentId: newGradStudentId.trim() || `NUR-2027-${Math.floor(100 + Math.random() * 900)}`,
+                  email: newGradEmail.trim() || '',
+                  phone: newGradPhone.trim() || '',
+                  studentId: newGradStudentId.trim() || '',
                   role: 'graduate',
                   status: 'approved',
                   preferredTitle: newGradTitle,
@@ -4358,6 +4623,23 @@ export const AdminDashboard: React.FC = () => {
                   approvedBy: currentUser?.fullName || 'المشرف',
                 };
                 addGraduateManually(newGrad);
+                // Also add to scrubStudents roster if not already present
+                const existsInScrub = scrubStudents.some(
+                  (s) =>
+                    s.status === 'active' &&
+                    normalizeArabicName(s.fullName) === normalizeArabicName(newGradName.trim())
+                );
+                if (!existsInScrub) {
+                  await addScrubStudent({
+                    fullName: newGradName.trim(),
+                    preferredTitle: newGradTitle,
+                    initialDepositIQD: 0,
+                    totalFeeIQD: scrubDue,
+                    phone: newGradPhone.trim() || undefined,
+                    institutionalStudentId: newGradStudentId.trim() || undefined,
+                    isDepositVerified: true,
+                  });
+                }
                 setShowAddGradModal(false);
                 setNewGradName('');
                 setNewGradEmail('');
@@ -4386,44 +4668,45 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </div>
               <div>
-                <label className="block text-white font-bold mb-1">الاسم الرباعي واللقب:</label>
+                <label className="block text-white font-bold mb-1">الاسم الكامل للطالب: *</label>
                 <input
                   type="text"
                   required
                   value={newGradName}
                   onChange={(e) => setNewGradName(e.target.value)}
+                  placeholder="أدخل اسم الطالب الثلاثي أو الرباعي..."
                   className="w-full px-3 py-2 rounded-xl bg-[#090B10] border border-white/10 text-white"
                 />
               </div>
               <div>
-                <label className="block text-white font-bold mb-1">البريد الإلكتروني:</label>
+                <label className="block text-slate-300 font-bold mb-1">البريد الإلكتروني (اختياري — غير ضروري):</label>
                 <input
-                  type="email"
-                  required
+                  type="text"
                   value={newGradEmail}
                   onChange={(e) => setNewGradEmail(e.target.value)}
+                  placeholder="اختياري — يمكن تركه فارغاً أو كتابة أي شيء"
                   className="w-full px-3 py-2 rounded-xl bg-[#090B10] border border-white/10 text-white"
                 />
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-white font-bold mb-1">رقم الهاتف:</label>
+                  <label className="block text-slate-300 font-bold mb-1">رقم الموبايل (اختياري):</label>
                   <input
-                    type="tel"
-                    required
+                    type="text"
                     value={newGradPhone}
                     onChange={(e) => setNewGradPhone(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-[#090B10] border border-white/10 text-white font-mono"
+                    placeholder="اختياري — أي شيء أو فارغ"
+                    className="w-full px-3 py-2 rounded-xl bg-[#090B10] border border-white/10 text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-white font-bold mb-1">رقم القيد:</label>
+                  <label className="block text-slate-300 font-bold mb-1">رقم القيد / الشعبة (اختياري):</label>
                   <input
                     type="text"
                     value={newGradStudentId}
                     onChange={(e) => setNewGradStudentId(e.target.value)}
-                    placeholder="NUR-2027-..."
-                    className="w-full px-3 py-2 rounded-xl bg-[#090B10] border border-white/10 text-white font-mono"
+                    placeholder="اختياري — أي شيء أو فارغ"
+                    className="w-full px-3 py-2 rounded-xl bg-[#090B10] border border-white/10 text-white"
                   />
                 </div>
               </div>

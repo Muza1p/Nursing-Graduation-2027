@@ -429,7 +429,11 @@ export interface PaymentTransaction {
   referenceCode: string;
 }
 
-export type AnnouncementAudienceType = 'general' | 'students' | 'supervisors';
+export type AnnouncementAudienceType =
+  | 'general'
+  | 'students'
+  | 'supervisors'
+  | 'specific_supervisors';
 export type AnnouncementPublishStatus = 'published' | 'draft' | 'archived';
 
 export interface Announcement {
@@ -449,7 +453,8 @@ export interface Announcement {
   publisherUid?: string;
   isImportant?: boolean;
   status: ContentStatus; // 'published' | 'draft' | 'archived'
-  audienceType?: AnnouncementAudienceType; // 'general' (إعلان عام) | 'students' (إعلان الطلاب) | 'supervisors' (إعلان المشرفين)
+  audienceType?: AnnouncementAudienceType;
+  targetSupervisorChatIds?: string[];
   visibility?: ContentVisibility;
   displayOrder?: number;
   expiresAt?: string;
@@ -517,6 +522,8 @@ export interface AuditLogEntry {
   amountIQD?: number;
   studentId?: string;
   studentName?: string;
+  previousValue?: string;
+  newValue?: string;
   operationCategory?:
     | 'payment_added'
     | 'payment_edited'
@@ -595,6 +602,8 @@ export interface SupervisorPermissions {
   approve_reject_payments: boolean;   // الموافقة على الدفعات أو رفضها
   manage_students: boolean;           // إدارة الطلاب
   manage_financial_settings: boolean; // إدارة الإعدادات المالية
+  add_payment?: boolean;
+  edit_payment?: boolean;
 }
 
 export type ReceiptAiClassification =
@@ -742,7 +751,7 @@ export type TelegramSubscriberCategory = 'public' | 'student' | 'supervisor' | '
 
 export interface TelegramSubscriptionRecord {
   id: string; // chatId or userId
-  chatId: string; // Telegram chat_id string
+  chatId: string; // Telegram chat_id string (or pending invite key before /start)
   telegramUsername?: string;
   telegramFirstName?: string;
   userId: string; // Linked website user UID or student ID
@@ -755,8 +764,13 @@ export interface TelegramSubscriptionRecord {
   roleVerifiedByAdmin?: boolean; // True ONLY when verified by Admin or trusted supervisor account
   autoSubscribedViaStart?: boolean; // True when auto-registered via /start without account link
   welcomeSentAt?: string; // Tracks when welcome message was last sent to avoid repeating on every webhook update
-  status: 'active' | 'unsubscribed' | 'blocked_by_user';
+  status: 'active' | 'unsubscribed' | 'blocked_by_user' | 'pending_start' | 'suspended';
   notificationsEnabled?: boolean;
+  canViewFinancialDetails?: boolean;
+  canEditPayments?: boolean;
+  supervisorInviteToken?: string;
+  supervisorInviteLink?: string;
+  lastActivityAt?: string;
   linkedAt: string;
   updatedAt?: string;
   lastNotificationSentAt?: string;
@@ -792,7 +806,7 @@ export interface NotificationDeliveryLog {
   messageText?: string;
   targetSegment?: 'all' | 'students' | 'supervisors' | 'admins' | 'single_student';
   targetScope?: 'all' | 'students' | 'supervisors' | 'admins' | 'single_student' | string;
-  targetAudience?: 'all' | 'students' | 'supervisors' | 'admins' | 'individual' | string;
+  targetAudience?: 'all' | 'students' | 'supervisors' | 'specific_supervisors' | 'admins' | 'individual' | string;
   targetStudentId?: string;
   targetStudentName?: string;
   targetUserId?: string;
@@ -817,6 +831,64 @@ export interface NotificationDeliveryLog {
   sentByUid?: string;
   createdAt: string;
 }
+
+export interface FinancialReportStudentItem {
+  paymentId: string;
+  studentId: string;
+  studentNumber?: number;
+  studentName: string;
+  section?: string;
+  previousPaidIQD: number;
+  addedAmountIQD: number;
+  newTotalPaidIQD: number;
+  remainingBalanceIQD: number;
+  paymentStatusArabic: string;
+  partyNameArabic: string;
+  eventTarget: PaymentEventTarget;
+  paymentDate: string;
+  paymentMethodArabic: string;
+  recordedBy: string;
+  notes?: string;
+}
+
+export interface FinancialReportSupervisorRecipient {
+  subscriptionId: string;
+  chatId: string;
+  supervisorName: string;
+  telegramUsername?: string;
+  canViewFinancialDetails: boolean;
+}
+
+export interface FinancialReportTelegramLog {
+  id: string;
+  periodLabel: string;
+  reportMode: 'detailed' | 'summary_only';
+  operationsCount: number;
+  totalAddedIQD: number;
+  sentCount: number;
+  failedCount: number;
+  recipientNames: string[];
+  sentBy: string;
+  createdAt: string;
+}
+
+export interface BulkPaymentAdditionRow {
+  rowIndex: number;
+  inputName: string;
+  amountIQD: number;
+  eventTarget: PaymentEventTarget;
+  paymentMethod: PaymentMethod;
+  paymentDate: string;
+  notes?: string;
+  matchedStudent?: ScrubStudent;
+  matchStatus: 'matched' | 'not_found' | 'exceeds_fee' | 'invalid_amount';
+  previousPaidIQD: number;
+  newTotalPaidIQD: number;
+  remainingBalanceIQD: number;
+  warningText?: string;
+  selected: boolean;
+}
+
 
 
 

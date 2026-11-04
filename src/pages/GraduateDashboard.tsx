@@ -1456,14 +1456,13 @@ export const GraduateDashboard: React.FC = () => {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
                       <label className="text-xs font-bold text-slate-300 block">
-                        رقم الهاتف للتواصل والتأكيد
+                        رقم الموبايل أو وسيلة تواصل (اختياري — غير ضروري)
                       </label>
                       <input
-                        type="tel"
+                        type="text"
                         value={linkPhoneInput}
                         onChange={(e) => setLinkPhoneInput(e.target.value)}
-                        placeholder="07XXXXXXXXX"
-                        dir="ltr"
+                        placeholder="اختياري — يمكن تركه فارغاً أو كتابة أي شيء"
                         className="w-full px-3.5 py-2.5 rounded-xl bg-[#101827] border border-white/15 text-white text-xs"
                       />
                     </div>
@@ -1801,14 +1800,13 @@ export const GraduateDashboard: React.FC = () => {
 
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-slate-300 block">
-                رقم الهاتف الشخصي
+                رقم الهاتف الشخصي (اختياري)
               </label>
               <input
-                type="tel"
+                type="text"
                 value={settingsPhone}
                 onChange={(e) => setSettingsPhone(e.target.value)}
-                dir="ltr"
-                placeholder="07XXXXXXXXX"
+                placeholder="اختياري — يمكن تركه فارغاً أو كتابة أي شيء"
                 className="w-full px-4 py-2.5 rounded-xl bg-[#0A0D12] border border-white/15 text-white text-xs"
               />
             </div>
@@ -1985,13 +1983,13 @@ export const GraduateDashboard: React.FC = () => {
               </div>
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-slate-200">
-                  رقم الهاتف للتواصل
+                  رقم الموبايل أو وسيلة تواصل (اختياري — غير ضروري)
                 </label>
                 <input
-                  type="tel"
+                  type="text"
                   value={reqPhone}
                   onChange={(e) => setReqPhone(e.target.value)}
-                  dir="ltr"
+                  placeholder="اختياري — يمكن تركه فارغاً أو كتابة أي شيء"
                   className="w-full bg-[#101827] border border-white/15 rounded-xl py-2.5 px-3.5 text-xs text-white"
                 />
               </div>

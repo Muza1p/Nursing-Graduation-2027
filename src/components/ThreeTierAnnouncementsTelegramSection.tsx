@@ -31,6 +31,7 @@ import {
   syncPublishedAnnouncementsToBotServer,
   isVerifiedStudentSubscriber,
   isVerifiedSupervisorOrAdminSubscriber,
+  buildTelegramAnnouncementMessage,
 } from '../services/telegramAndAnnouncementsService';
 import {
   Announcement,
@@ -60,10 +61,12 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
     syncTelegramSubscribersFromBot,
     setTelegramSubscriberVerifiedSupervisor,
     retryFailedTelegramLog,
+    inviteTelegramSupervisorByUsername,
+    manageTelegramSupervisorAccess,
   } = useApp();
 
   const [activeView, setActiveView] = useState<
-    'announcements' | 'telegram_bot' | 'delivery_dashboard'
+    'announcements' | 'telegram_supervisors' | 'telegram_bot' | 'delivery_dashboard'
   >('announcements');
   const [audienceFilter, setAudienceFilter] = useState<
     'all' | AnnouncementAudienceType
@@ -78,6 +81,16 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
   const [content, setContent] = useState('');
   const [audienceType, setAudienceType] =
     useState<AnnouncementAudienceType>('general');
+  const [targetSupervisorChatIds, setTargetSupervisorChatIds] = useState<string[]>([]);
+
+  // Telegram Supervisors Management Form State
+  const [inviteUsername, setInviteUsername] = useState('');
+  const [inviteDisplayName, setInviteDisplayName] = useState('');
+  const [inviteCanViewFinances, setInviteCanViewFinances] = useState(true);
+  const [inviteCanEditPayments, setInviteCanEditPayments] = useState(false);
+  const [isCreatingSupInvite, setIsCreatingSupInvite] = useState(false);
+  const [lastCreatedInviteLink, setLastCreatedInviteLink] = useState<string | null>(null);
+  const [supSearchQuery, setSupSearchQuery] = useState('');
   const [publishStatus, setPublishStatus] =
     useState<AnnouncementPublishStatus>('published');
   const [isImportant, setIsImportant] = useState(true);
@@ -231,6 +244,17 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
       return;
     }
 
+    if (
+      audienceType === 'specific_supervisors' &&
+      targetSupervisorChatIds.length === 0
+    ) {
+      setFeedback({
+        type: 'error',
+        text: 'يرجى تحديد مشرف موثق واحد على الأقل عند اختيار فئة «4. مشرفون محددون».',
+      });
+      return;
+    }
+
     setIsSubmitting(true);
     setFeedback(null);
     try {
@@ -239,6 +263,10 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
         title,
         content,
         audienceType,
+        targetSupervisorChatIds:
+          audienceType === 'specific_supervisors'
+            ? targetSupervisorChatIds
+            : undefined,
         status: publishStatus,
         isImportant,
         imageUrl: imageUrl.trim() || undefined,
@@ -270,6 +298,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
     setTitle(ann.title);
     setContent(ann.content || ann.description || '');
     setAudienceType(ann.audienceType || 'general');
+    setTargetSupervisorChatIds(ann.targetSupervisorChatIds || []);
     setPublishStatus(ann.status || 'published');
     setIsImportant(Boolean(ann.isImportant));
     setImageUrl(ann.imageUrl || '');
@@ -337,23 +366,42 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
       !isVerifiedSupervisorOrAdminSubscriber(s)
   ).length;
 
+  const activeVerifiedSupervisorsList = activeSubs.filter((s) =>
+    isVerifiedSupervisorOrAdminSubscriber(s)
+  );
+  const allSupervisorRecords = telegramSubscriptions.filter(
+    (s) =>
+      s.role === 'supervisor' ||
+      s.role === 'admin' ||
+      s.isVerifiedSupervisor === true ||
+      s.inviteStatus === 'pending_invite'
+  );
+
   const currentAudienceTargetCount =
     audienceType === 'general'
       ? activeSubs.length
       : audienceType === 'students'
       ? studentSubsCount
+      : audienceType === 'specific_supervisors'
+      ? targetSupervisorChatIds.length
       : verifiedSupervisorSubsCount;
 
   const botDirectUrl = botStatus?.botUsername
     ? `https://t.me/${botStatus.botUsername}`
     : 'https://t.me/';
 
-  const previewBadge =
-    audienceType === 'general'
-      ? '🌐 إعلان عام — تخرج دفعة التمريض 2027'
-      : audienceType === 'students'
-      ? '🎓 إعلان خاص بالطلاب — دفعة التمريض 2027'
-      : '🛡️ إعلان داخلي خاص بالمشرفين والمنظمين';
+  const sharedLivePreviewHtml = buildTelegramAnnouncementMessage({
+    title: title.trim() || 'عنوان الإعلان يظهر هنا...',
+    content:
+      content.trim() ||
+      'نص الإعلان التفصيلي سيظهر بهذا الشكل داخل محادثة المشترك في بوت Telegram...',
+    audienceType,
+    linkUrl: linkUrl.trim() || undefined,
+    publisherName: currentUser?.fullName || 'اللجنة التنظيمية — دفعة 2027',
+  });
+  const sharedLivePreviewPlainLines = sharedLivePreviewHtml
+    .replace(/<\/?b>/g, '')
+    .replace(/<\/?code>/g, '');
 
   return (
     <div className="space-y-6" dir="rtl">
@@ -370,7 +418,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
               <span>مركز الإشعارات — Telegram</span>
             </h2>
             <p className="text-slate-300 text-xs sm:text-sm max-w-3xl">
-              تحكم كامل من داخل الموقع بإرسال الإعلانات والصور والروابط عبر Telegram Bot API الرسمي، مع الربط الآمن للحسابات والفئات (الجميع، الطلاب فقط، المشرفون فقط) بدون إدخال كود يدوي.
+              تحكم كامل من داخل الموقع بإرسال الإعلانات والصور والروابط عبر Telegram Bot API الرسمي، وإدارة مشرفي Telegram وصلاحياتهم.
             </p>
           </div>
 
@@ -385,7 +433,19 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
               }`}
             >
               <Megaphone className="w-4 h-4" />
-              <span>نشر وإرسال الإعلانات ({announcements.length})</span>
+              <span>لوحة الإعلانات والإرسال ({announcements.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('telegram_supervisors')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-black flex items-center gap-2 transition-all ${
+                activeView === 'telegram_supervisors'
+                  ? 'bg-gradient-to-l from-[#E5C365] via-[#D4AF37] to-[#B38728] text-[#050B16] shadow-md'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Shield className="w-4 h-4" />
+              <span>إدارة مشرفي Telegram ({allSupervisorRecords.length})</span>
             </button>
             <button
               type="button"
@@ -529,7 +589,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                 <label className="block font-black text-slate-700 mb-1.5">
                   1. اختيار الفئة المستهدفة
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <button
                     type="button"
                     onClick={() => setAudienceType('general')}
@@ -577,15 +637,93 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                       موثقون ({verifiedSupervisorSubsCount})
                     </div>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAudienceType('specific_supervisors')}
+                    className={`p-2.5 rounded-xl border text-center font-black transition-all ${
+                      audienceType === 'specific_supervisors'
+                        ? 'bg-purple-50 border-purple-600 text-purple-950 shadow-xs'
+                        : 'border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <Users className="w-4 h-4 mx-auto mb-1 text-purple-600" />
+                    <div>4. مشرفون محددون</div>
+                    <div className="text-[10px] font-normal text-slate-500 mt-0.5">
+                      محدد ({targetSupervisorChatIds.length})
+                    </div>
+                  </button>
                 </div>
+
+                {audienceType === 'specific_supervisors' && (
+                  <div className="mt-2.5 p-3 rounded-xl bg-purple-50/70 border border-purple-200 space-y-2">
+                    <div className="flex items-center justify-between text-[11px] font-black text-purple-950">
+                      <span>اختر المشرفين الموثقين المستهدفين:</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const allChatIds = activeVerifiedSupervisorsList
+                            .map((s) => s.chatId)
+                            .filter(Boolean);
+                          setTargetSupervisorChatIds(
+                            targetSupervisorChatIds.length === allChatIds.length
+                              ? []
+                              : allChatIds
+                          );
+                        }}
+                        className="text-purple-700 hover:underline"
+                      >
+                        تحديد / إلغاء الكل
+                      </button>
+                    </div>
+                    {activeVerifiedSupervisorsList.length === 0 ? (
+                      <div className="text-[11px] text-slate-600 font-bold">
+                        لا يوجد مشرفون مفعلون بـ Chat ID حالياً. يمكنك دعوة مشرفين من تبويب «إدارة مشرفي Telegram».
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-32 overflow-y-auto">
+                        {activeVerifiedSupervisorsList.map((sup) => {
+                          const checked = targetSupervisorChatIds.includes(sup.chatId);
+                          return (
+                            <label
+                              key={sup.id}
+                              className={`flex items-center gap-2 p-1.5 rounded-lg border cursor-pointer text-[11px] font-bold ${
+                                checked
+                                  ? 'bg-purple-100 border-purple-400 text-purple-950'
+                                  : 'bg-white border-slate-200 text-slate-700'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => {
+                                  setTargetSupervisorChatIds((prev) =>
+                                    prev.includes(sup.chatId)
+                                      ? prev.filter((id) => id !== sup.chatId)
+                                      : [...prev, sup.chatId]
+                                  );
+                                }}
+                                className="rounded text-purple-600"
+                              />
+                              <span className="truncate">
+                                {sup.fullName}
+                                {sup.telegramUsername ? ` (@${sup.telegramUsername})` : ''}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {audienceType !== 'general' && (
                   <div className="mt-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-bold flex items-start gap-2">
                     <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                     <span>
-                      {audienceType === 'supervisors'
-                        ? 'حماية الصلاحيات مفعلة: لا يصل هذا الإعلان إلا للمشرفين الموثقين في قاعدة البيانات (ولا يصل للمشتركين العامين أو الطلاب).'
-                        : 'حماية الصلاحيات مفعلة: يُرسل هذا الإعلان حصراً للطلاب المرتبطين بحساباتهم في الموقع (ولا يصل للمشتركين غير المرتبطين).'}
+                      {audienceType === 'supervisors' || audienceType === 'specific_supervisors'
+                        ? 'حماية الصلاحيات مفعلة: لا يصل هذا الإعلان إلا للمشرفين الموثقين في قاعدة البيانات عبر Chat ID الحقيقي.'
+                        : 'حماية الصلاحيات مفعلة: يُرسل هذا الإعلان حصراً للطلاب المرتبطين بحساباتهم في الموقع.'}
                     </span>
                   </div>
                 )}
@@ -600,7 +738,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="أدخل عنوان الإعلان الرسمي..."
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-bold"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-[#FFFFFF] text-[#172033] placeholder:text-[#737B8C] font-bold"
                 />
               </div>
 
@@ -613,7 +751,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                   value={content}
                   onChange={(e) => setContent(e.target.value)}
                   placeholder="اكتب تفاصيل الإعلان أو التنبيه ليظهر في الموقع ويُرسل عبر Telegram..."
-                  className="w-full p-3 rounded-xl border border-slate-300 font-bold leading-relaxed"
+                  className="w-full p-3 rounded-xl border border-slate-300 bg-[#FFFFFF] text-[#172033] placeholder:text-[#737B8C] font-bold leading-relaxed"
                 />
               </div>
 
@@ -628,7 +766,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                     value={linkUrl}
                     onChange={(e) => setLinkUrl(e.target.value)}
                     placeholder="https://..."
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-[11px]"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-[#FFFFFF] text-[#172033] placeholder:text-[#737B8C] font-mono text-[11px]"
                     dir="ltr"
                   />
                 </div>
@@ -643,7 +781,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                     value={imageUrl}
                     onChange={(e) => setImageUrl(e.target.value)}
                     placeholder="https://..."
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-[11px]"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-[#FFFFFF] text-[#172033] placeholder:text-[#737B8C] font-mono text-[11px]"
                     dir="ltr"
                   />
                 </div>
@@ -659,7 +797,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                     onChange={(e) =>
                       setPublishStatus(e.target.value as AnnouncementPublishStatus)
                     }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-[#FFFFFF] text-[#172033]"
                   >
                     <option value="published">منشور فوراً (Published)</option>
                     <option value="draft">مسودة غير منشورة (Draft)</option>
@@ -690,22 +828,22 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                 </div>
               </div>
 
-              {/* Live Message Preview Before Sending */}
-              <div className="rounded-2xl bg-[#0E1621] text-white p-3.5 border border-[#D4AF37]/40 space-y-2 shadow-inner">
-                <div className="flex items-center justify-between text-[10px] text-[#E5C365] font-black border-b border-white/10 pb-1.5">
-                  <span className="flex items-center gap-1">
-                    <Eye className="w-3.5 h-3.5" />
-                    معاينة شكل الرسالة كما ستظهر في Telegram
+              {/* Live Message Preview Bound to Shared Message Builder */}
+              <div className="rounded-2xl bg-[#0E1621] text-[#FFFFFF] p-4 border border-[#D4AF37]/50 space-y-2.5 shadow-inner" dir="rtl">
+                <div className="flex items-center justify-between text-[11px] text-[#D4AF37] font-black border-b border-white/15 pb-2">
+                  <span className="flex items-center gap-1.5">
+                    <Eye className="w-4 h-4 text-[#D4AF37]" />
+                    <span>معاينة مباشرة لرسالة Telegram (مطابقة للإرسال الفعلي)</span>
                   </span>
-                  <span>Telegram HTML Preview</span>
+                  <span className="font-mono text-[10px] text-[#E5C365]">RTL Live Preview</span>
                 </div>
 
                 {imageUrl.trim() && (
-                  <div className="rounded-xl overflow-hidden max-h-36 bg-black/40 border border-white/10">
+                  <div className="rounded-xl overflow-hidden max-h-40 bg-black/40 border border-white/15">
                     <img
                       src={imageUrl.trim()}
                       alt="معاينة مرفق الإعلان"
-                      className="w-full h-32 object-cover"
+                      className="w-full h-36 object-cover"
                       onError={(e) => {
                         (e.currentTarget as HTMLImageElement).style.display = 'none';
                       }}
@@ -713,27 +851,18 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                   </div>
                 )}
 
-                <div className="text-[11px] leading-relaxed whitespace-pre-line font-medium text-slate-100 space-y-1">
-                  <div className="text-[#E5C365] font-black">{previewBadge}</div>
-                  <div className="font-black text-white text-xs">
+                <div className="space-y-1.5 text-right">
+                  <div className="font-black text-[#D4AF37] text-sm">
                     📌 {title.trim() || 'عنوان الإعلان يظهر هنا...'}
                   </div>
-                  <div className="text-slate-200 pt-1">
-                    {content.trim() || 'نص الإعلان التفصيلي سيظهر بهذا الشكل داخل محادثة المشترك في بوت Telegram...'}
-                  </div>
-                  {linkUrl.trim() && (
-                    <div className="text-sky-400 underline break-all pt-1">
-                      🔗 الرابط المرفق: {linkUrl.trim()}
-                    </div>
-                  )}
-                  <div className="text-[10px] text-slate-400 pt-1.5 border-t border-white/10">
-                    ✍️ الناشر: {currentUser?.fullName || 'اللجنة التنظيمية — دفعة 2027'}
+                  <div className="text-xs leading-relaxed whitespace-pre-line font-semibold text-[#FFFFFF]">
+                    {sharedLivePreviewPlainLines}
                   </div>
                 </div>
 
                 {linkUrl.trim() && (
                   <div className="pt-1">
-                    <div className="w-full py-1.5 rounded-lg bg-white/10 text-center text-[11px] font-bold text-sky-300 border border-white/10">
+                    <div className="w-full py-1.5 rounded-lg bg-white/10 text-center text-[11px] font-bold text-sky-300 border border-white/15">
                       🔗 فتح الرابط المرفق
                     </div>
                   </div>
@@ -784,6 +913,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                     { id: 'general', label: '🌐 الجميع' },
                     { id: 'students', label: '🎓 الطلاب فقط' },
                     { id: 'supervisors', label: '🛡️ المشرفون فقط' },
+                    { id: 'specific_supervisors', label: '👥 مشرفون محددون' },
                   ] as const
                 ).map((tab) => (
                   <button
@@ -804,7 +934,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value as any)}
-                className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold bg-white"
+                className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold bg-[#FFFFFF] text-[#172033]"
               >
                 <option value="all">كل الحالات (منشور / مسودة / مؤرشف)</option>
                 <option value="published">المنشورة فقط</option>
@@ -828,14 +958,16 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                       <div className="flex items-center gap-2">
                         <span
                           className={`px-2.5 py-1 rounded-full text-[11px] font-black ${
-                            aud === 'supervisors'
+                            aud === 'supervisors' || aud === 'specific_supervisors'
                               ? 'bg-amber-100 text-amber-950 border border-amber-300'
                               : aud === 'students'
                               ? 'bg-teal-100 text-teal-900 border border-teal-300'
                               : 'bg-sky-100 text-sky-900 border border-sky-300'
                           }`}
                         >
-                          {aud === 'supervisors'
+                          {aud === 'specific_supervisors'
+                            ? '👥 مشرفون محددون'
+                            : aud === 'supervisors'
                             ? '🛡️ المشرفون فقط'
                             : aud === 'students'
                             ? '🎓 الطلاب فقط'
@@ -1241,7 +1373,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                 value={webhookInputUrl}
                 onChange={(e) => setWebhookInputUrl(e.target.value)}
                 placeholder="https://your-site.netlify.app/api/telegram/webhook"
-                className="flex-1 w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-mono"
+                className="flex-1 w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-[#FFFFFF] text-[#172033] placeholder:text-[#737B8C] text-xs font-mono"
                 dir="ltr"
               />
               <button
@@ -1272,7 +1404,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                     value={newSubChatId}
                     onChange={(e) => setNewSubChatId(e.target.value)}
                     placeholder="مثال: 987654321"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-[#FFFFFF] text-[#172033] placeholder:text-[#737B8C] font-mono"
                   />
                 </div>
 
@@ -1283,7 +1415,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                   <select
                     value={newSubRole}
                     onChange={(e) => setNewSubRole(e.target.value as any)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-[#FFFFFF] text-[#172033]"
                   >
                     <option value="student">طالب موثق (الجميع + الطلاب فقط)</option>
                     <option value="supervisor">مشرف معتمد (يستلم إعلانات المشرفين)</option>
@@ -1305,7 +1437,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                         );
                         if (stu) setNewSubName(stu.fullName);
                       }}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold bg-[#FFFFFF] text-[#172033]"
                     >
                       <option value="">-- اختر الطالب من القائمة --</option>
                       {scrubStudents
@@ -1327,7 +1459,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                       value={newSubName}
                       onChange={(e) => setNewSubName(e.target.value)}
                       placeholder="الاسم الكامل للمشرف..."
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-bold"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-[#FFFFFF] text-[#172033] placeholder:text-[#737B8C] font-bold"
                     />
                   </div>
                 )}
@@ -1378,12 +1510,12 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                   value={broadcastTitle}
                   onChange={(e) => setBroadcastTitle(e.target.value)}
                   placeholder="عنوان الإشعار..."
-                  className="px-3 py-2 rounded-xl border border-slate-300 font-bold"
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-[#FFFFFF] text-[#172033] placeholder:text-[#737B8C] font-bold"
                 />
                 <select
                   value={broadcastTarget}
                   onChange={(e) => setBroadcastTarget(e.target.value as any)}
-                  className="px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white"
+                  className="px-3 py-2 rounded-xl border border-slate-300 font-bold bg-[#FFFFFF] text-[#172033]"
                 >
                   <option value="all">1. الجميع ({activeSubs.length})</option>
                   <option value="students">2. الطلاب فقط ({studentSubsCount})</option>
@@ -1399,7 +1531,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                 value={broadcastText}
                 onChange={(e) => setBroadcastText(e.target.value)}
                 placeholder="اكتب نص الرسالة المراد إرسالها عبر البوت..."
-                className="w-full p-3 rounded-xl border border-slate-300 text-xs font-bold"
+                className="w-full p-3 rounded-xl border border-slate-300 bg-[#FFFFFF] text-[#172033] placeholder:text-[#737B8C] text-xs font-bold"
               />
 
               <div className="grid grid-cols-2 gap-2 text-xs">
@@ -1408,7 +1540,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                   value={broadcastLinkUrl}
                   onChange={(e) => setBroadcastLinkUrl(e.target.value)}
                   placeholder="رابط مرفق اختياري (https://...)"
-                  className="px-3 py-2 rounded-xl border border-slate-300 font-mono text-[11px]"
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-[#FFFFFF] text-[#172033] placeholder:text-[#737B8C] font-mono text-[11px]"
                   dir="ltr"
                 />
                 <input
@@ -1416,7 +1548,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                   value={broadcastImageUrl}
                   onChange={(e) => setBroadcastImageUrl(e.target.value)}
                   placeholder="رابط صورة اختيارية (https://...)"
-                  className="px-3 py-2 rounded-xl border border-slate-300 font-mono text-[11px]"
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-[#FFFFFF] text-[#172033] placeholder:text-[#737B8C] font-mono text-[11px]"
                   dir="ltr"
                 />
               </div>
@@ -1582,6 +1714,358 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                       </td>
                     </tr>
                   )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* VIEW 4: TELEGRAM SUPERVISORS MANAGEMENT (إدارة مشرفي Telegram) */}
+      {activeView === 'telegram_supervisors' && (
+        <div className="space-y-6">
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-black text-slate-900 text-base flex items-center gap-2">
+                  <Shield className="w-5 h-5 text-amber-600" />
+                  <span>إدارة مشرفي Telegram — دعوات الربط والصلاحيات الموثقة</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  أضف المشرف بواسطة معرف حسابه (@username) لإنشاء دعوة ربط معلقة، وبمجرد فتح المشرف للبوت والضغط على Start يُربط تلقائياً بـ Chat ID الحقيقي ويصبح مشرفاً مفعّلاً.
+                </p>
+              </div>
+              <span className="px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-xs font-black">
+                المشرفون المفعلون بـ Chat ID: {activeVerifiedSupervisorsList.length}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end text-xs">
+              <div className="md:col-span-3">
+                <label className="block font-black text-slate-700 mb-1">
+                  معرف المشرف في Telegram (@username)
+                </label>
+                <input
+                  type="text"
+                  value={inviteUsername}
+                  onChange={(e) => setInviteUsername(e.target.value)}
+                  placeholder="@username"
+                  dir="ltr"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-[#FFFFFF] text-[#172033] placeholder:text-[#737B8C] font-mono font-bold"
+                />
+              </div>
+
+              <div className="md:col-span-3">
+                <label className="block font-black text-slate-700 mb-1">
+                  الاسم الكامل للمشرف (اختياري)
+                </label>
+                <input
+                  type="text"
+                  value={inviteDisplayName}
+                  onChange={(e) => setInviteDisplayName(e.target.value)}
+                  placeholder="مثال: المشرف محمد باقر..."
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-[#FFFFFF] text-[#172033] placeholder:text-[#737B8C] font-bold"
+                />
+              </div>
+
+              <div className="md:col-span-4 space-y-1.5 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                <label className="flex items-center gap-2 font-bold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={inviteCanViewFinances}
+                    onChange={(e) => setInviteCanViewFinances(e.target.checked)}
+                    className="rounded text-teal-600"
+                  />
+                  <span>صلاحية الاطلاع على التفاصيل والتقارير المالية</span>
+                </label>
+                <label className="flex items-center gap-2 font-bold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={inviteCanEditPayments}
+                    onChange={(e) => setInviteCanEditPayments(e.target.checked)}
+                    className="rounded text-amber-600"
+                  />
+                  <span>صلاحية تعديل وتسجيل المدفوعات</span>
+                </label>
+              </div>
+
+              <div className="md:col-span-2">
+                <button
+                  type="button"
+                  disabled={isCreatingSupInvite}
+                  onClick={async () => {
+                    setIsCreatingSupInvite(true);
+                    setFeedback(null);
+                    try {
+                      const res = await inviteTelegramSupervisorByUsername({
+                        username: inviteUsername,
+                        displayName: inviteDisplayName,
+                        canViewFinancialDetails: inviteCanViewFinances,
+                        canEditPayments: inviteCanEditPayments,
+                      });
+                      setFeedback({
+                        type: res.success ? 'success' : 'error',
+                        text: res.message,
+                      });
+                      if (res.success) {
+                        setInviteUsername('');
+                        setInviteDisplayName('');
+                        setLastCreatedInviteLink(res.deepLinkUrl || null);
+                      }
+                    } finally {
+                      setIsCreatingSupInvite(false);
+                    }
+                  }}
+                  className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-l from-[#E5C365] via-[#D4AF37] to-[#B38728] text-[#050B16] font-black shadow-xs hover:brightness-105"
+                >
+                  {isCreatingSupInvite ? 'جاري الإنشاء...' : 'إضافة دعوة مشرف'}
+                </button>
+              </div>
+            </div>
+
+            {lastCreatedInviteLink && (
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="font-bold text-emerald-950">
+                  <span>تم تجهيز رابط دعوة المشرف بنجاح: </span>
+                  <code className="font-mono bg-white px-2 py-0.5 rounded border border-emerald-200" dir="ltr">
+                    {lastCreatedInviteLink}
+                  </code>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(lastCreatedInviteLink);
+                      setFeedback({
+                        type: 'info',
+                        text: 'تم نسخ رابط دعوة المشرف إلى الحافظة.',
+                      });
+                    }}
+                    className="px-3 py-1 rounded-lg bg-emerald-700 text-white font-black"
+                  >
+                    نسخ رابط الدعوة
+                  </button>
+                  <a
+                    href={lastCreatedInviteLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-1 rounded-lg bg-sky-700 text-white font-black flex items-center gap-1"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>فتح في Telegram</span>
+                  </a>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h4 className="font-black text-slate-900 text-sm">
+                قائمة مشرفي Telegram وصلاحياتهم وحالة الربط ({allSupervisorRecords.length})
+              </h4>
+              <input
+                type="text"
+                value={supSearchQuery}
+                onChange={(e) => setSupSearchQuery(e.target.value)}
+                placeholder="بحث عن مشرف بالاسم أو @username أو Chat ID..."
+                className="w-full sm:w-72 px-3 py-2 rounded-xl border border-slate-300 bg-[#FFFFFF] text-[#172033] placeholder:text-[#737B8C] text-xs font-bold"
+              />
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-right text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 font-black text-slate-700">
+                    <th className="p-2.5">المشرف / المعرف</th>
+                    <th className="p-2.5 text-center">حالة الربط</th>
+                    <th className="p-2.5 text-center">Chat ID الموثق</th>
+                    <th className="p-2.5 text-center">صلاحية التفاصيل المالية</th>
+                    <th className="p-2.5 text-center">صلاحية تعديل المدفوعات</th>
+                    <th className="p-2.5 text-center">آخر نشاط</th>
+                    <th className="p-2.5 text-center">التحكم بالصلاحيات</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {allSupervisorRecords
+                    .filter((s) => {
+                      if (!supSearchQuery.trim()) return true;
+                      const q = supSearchQuery.trim().toLowerCase();
+                      return (
+                        (s.fullName || '').toLowerCase().includes(q) ||
+                        (s.telegramUsername || '').toLowerCase().includes(q) ||
+                        (s.invitedUsername || '').toLowerCase().includes(q) ||
+                        (s.chatId || '').includes(q)
+                      );
+                    })
+                    .map((sup) => {
+                      const isPendingInvite =
+                        sup.inviteStatus === 'pending_invite' || !sup.chatId;
+                      const isActiveVerified =
+                        Boolean(sup.chatId) &&
+                        sup.status === 'active' &&
+                        sup.isVerifiedSupervisor &&
+                        sup.inviteStatus !== 'suspended' &&
+                        sup.inviteStatus !== 'revoked';
+
+                      return (
+                        <tr key={sup.id} className="hover:bg-slate-50">
+                          <td className="p-2.5 font-black text-slate-900">
+                            <div>{sup.fullName}</div>
+                            {(sup.telegramUsername || sup.invitedUsername) && (
+                              <div className="text-[11px] text-sky-700 font-mono" dir="ltr">
+                                @{sup.telegramUsername || sup.invitedUsername}
+                              </div>
+                            )}
+                          </td>
+
+                          <td className="p-2.5 text-center">
+                            {isPendingInvite ? (
+                              <div className="space-y-1">
+                                <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black">
+                                  ⏳ دعوة ربط معلقة
+                                </span>
+                                {sup.deepLinkUrl && (
+                                  <div>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        navigator.clipboard?.writeText(sup.deepLinkUrl!);
+                                        setFeedback({
+                                          type: 'info',
+                                          text: 'تم نسخ رابط الدعوة للمشرف.',
+                                        });
+                                      }}
+                                      className="text-[10px] text-sky-700 underline font-bold"
+                                    >
+                                      نسخ رابط الدعوة
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            ) : isActiveVerified ? (
+                              <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-black">
+                                ✅ مشرف مفعّل وموثق
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-black">
+                                ⏸️ موقوف / ملغى
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="p-2.5 text-center font-mono text-[11px]">
+                            {sup.chatId || 'بانتظار /start'}
+                          </td>
+
+                          <td className="p-2.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={sup.canViewFinancialDetails !== false}
+                              onChange={async (e) => {
+                                const res = await manageTelegramSupervisorAccess({
+                                  subscriptionId: sup.id,
+                                  action: 'update_permissions',
+                                  canViewFinancialDetails: e.target.checked,
+                                  canEditPayments: Boolean(sup.canEditPayments),
+                                });
+                                setFeedback({
+                                  type: res.success ? 'success' : 'error',
+                                  text: res.message,
+                                });
+                              }}
+                              className="rounded text-teal-600 cursor-pointer"
+                            />
+                          </td>
+
+                          <td className="p-2.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(sup.canEditPayments)}
+                              onChange={async (e) => {
+                                const res = await manageTelegramSupervisorAccess({
+                                  subscriptionId: sup.id,
+                                  action: 'update_permissions',
+                                  canViewFinancialDetails:
+                                    sup.canViewFinancialDetails !== false,
+                                  canEditPayments: e.target.checked,
+                                });
+                                setFeedback({
+                                  type: res.success ? 'success' : 'error',
+                                  text: res.message,
+                                });
+                              }}
+                              className="rounded text-amber-600 cursor-pointer"
+                            />
+                          </td>
+
+                          <td className="p-2.5 text-center text-[11px] text-slate-600 font-mono">
+                            {sup.lastActivityAt
+                              ? sup.lastActivityAt.replace('T', ' ').substring(0, 16)
+                              : sup.updatedAt
+                              ? sup.updatedAt.replace('T', ' ').substring(0, 16)
+                              : '-'}
+                          </td>
+
+                          <td className="p-2.5 text-center">
+                            <div className="flex items-center justify-center gap-1.5">
+                              {isActiveVerified ? (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const res = await manageTelegramSupervisorAccess({
+                                      subscriptionId: sup.id,
+                                      action: 'suspend',
+                                    });
+                                    setFeedback({
+                                      type: res.success ? 'success' : 'error',
+                                      text: res.message,
+                                    });
+                                  }}
+                                  className="px-2 py-1 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 text-[10px] font-black"
+                                >
+                                  إيقاف مؤقت
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const res = await manageTelegramSupervisorAccess({
+                                      subscriptionId: sup.id,
+                                      action: 'activate',
+                                    });
+                                    setFeedback({
+                                      type: res.success ? 'success' : 'error',
+                                      text: res.message,
+                                    });
+                                  }}
+                                  className="px-2 py-1 rounded bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-[10px] font-black"
+                                >
+                                  تفعيل المشرف
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await manageTelegramSupervisorAccess({
+                                    subscriptionId: sup.id,
+                                    action: 'revoke',
+                                  });
+                                  setFeedback({
+                                    type: res.success ? 'success' : 'error',
+                                    text: res.message,
+                                  });
+                                }}
+                                className="px-2 py-1 rounded bg-rose-100 hover:bg-rose-200 text-rose-800 text-[10px] font-black"
+                              >
+                                إزالة الصلاحيات
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                 </tbody>
               </table>
             </div>

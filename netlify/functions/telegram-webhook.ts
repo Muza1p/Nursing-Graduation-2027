@@ -11,6 +11,12 @@ interface InMemoryAutoSubscriber {
   telegramUsername?: string;
   telegramFirstName?: string;
   telegramLastName?: string;
+  invitedUsername?: string;
+  inviteToken?: string;
+  inviteStatus?: 'pending_invite' | 'active' | 'suspended' | 'revoked';
+  canViewFinancialDetails?: boolean;
+  canEditPayments?: boolean;
+  lastActivityAt?: string;
   userId: string;
   studentId?: string;
   studentNumber?: number;
@@ -30,6 +36,9 @@ interface InMemoryLinkToken {
   userId: string;
   fullName: string;
   role: 'student' | 'supervisor' | 'admin';
+  invitedUsername?: string;
+  canViewFinancialDetails?: boolean;
+  canEditPayments?: boolean;
   studentId?: string;
   studentNumber?: number;
   createdAt: string;
@@ -305,10 +314,16 @@ async function processIncomingUpdate(update: any, botToken: string) {
 
   const isStart = /^\/(start|subscribe)/i.test(text);
   const startArg = isStart ? text.replace(/^\/(start|subscribe)/i, '').trim() : '';
+  const cleanIncomingUsername = (username || '').replace(/^@/, '').trim().toLowerCase();
 
   let linkedToken: InMemoryLinkToken | undefined;
   let tokenError = '';
-  if (startArg && (startArg.startsWith('LINK_') || startArg.startsWith('NUR-'))) {
+  if (
+    startArg &&
+    (startArg.startsWith('LINK_') ||
+      startArg.startsWith('SUP_') ||
+      startArg.startsWith('NUR-'))
+  ) {
     const tok = memoryTokens.get(startArg);
     if (!tok) {
       tokenError = 'رمز الربط غير صالح أو منتهي الصلاحية. اضغط «ربط حسابي بتيليجرام» في الموقع مجدداً.';
@@ -316,12 +331,37 @@ async function processIncomingUpdate(update: any, botToken: string) {
       tokenError = 'تم استخدام رابط الربط هذا مسبقاً.';
     } else if (new Date(tok.expiresAt).getTime() < Date.now()) {
       tokenError = 'انتهت صلاحية رابط الربط المؤقت.';
+    } else if (
+      tok.invitedUsername &&
+      cleanIncomingUsername &&
+      tok.invitedUsername.toLowerCase() !== cleanIncomingUsername
+    ) {
+      tokenError = `رابط دعوة المشرف هذا مخصص للمعرف (@${tok.invitedUsername}) فقط.`;
     } else {
       tok.used = true;
       tok.usedByChatId = chatId;
       tok.usedAt = nowIso;
       memoryTokens.set(startArg, tok);
       linkedToken = tok;
+    }
+  }
+
+  if (!linkedToken && cleanIncomingUsername) {
+    for (const [k, tok] of memoryTokens.entries()) {
+      if (
+        k.startsWith('SUP_') &&
+        !tok.used &&
+        tok.invitedUsername &&
+        tok.invitedUsername.toLowerCase() === cleanIncomingUsername &&
+        new Date(tok.expiresAt).getTime() > Date.now()
+      ) {
+        tok.used = true;
+        tok.usedByChatId = chatId;
+        tok.usedAt = nowIso;
+        memoryTokens.set(k, tok);
+        linkedToken = tok;
+        break;
+      }
     }
   }
 
@@ -343,6 +383,18 @@ async function processIncomingUpdate(update: any, botToken: string) {
     telegramUsername: username || existing?.telegramUsername,
     telegramFirstName: firstName || existing?.telegramFirstName,
     telegramLastName: lastName || existing?.telegramLastName,
+    invitedUsername: linkedToken?.invitedUsername || existing?.invitedUsername,
+    inviteToken: linkedToken?.token || existing?.inviteToken,
+    inviteStatus: 'active',
+    canViewFinancialDetails:
+      linkedToken?.canViewFinancialDetails !== undefined
+        ? Boolean(linkedToken.canViewFinancialDetails)
+        : Boolean(existing?.canViewFinancialDetails),
+    canEditPayments:
+      linkedToken?.canEditPayments !== undefined
+        ? Boolean(linkedToken.canEditPayments)
+        : Boolean(existing?.canEditPayments),
+    lastActivityAt: nowIso,
     userId: linkedToken?.userId || existing?.userId || `tg-public-${chatId}`,
     studentId: linkedToken?.studentId || existing?.studentId,
     studentNumber: linkedToken?.studentNumber || existing?.studentNumber,
@@ -452,6 +504,160 @@ export const handler = async (event: any) => {
         botUsername: cachedBotUsername || undefined,
         deepLinkUrl: `https://t.me/${botUsername}?start=${token}`,
         expiresAt: expires.toISOString(),
+      }),
+    };
+  }
+
+  // POST /api/telegram/supervisor-invite
+  if (event.httpMethod === 'POST' && path.endsWith('/supervisor-invite')) {
+    const cleanUsername = String(body.username || '').replace(/^@/, '').trim();
+    const displayName = String(body.fullName || '').trim() || `المشرف @${cleanUsername}`;
+    const canViewFinancialDetails = Boolean(body.canViewFinancialDetails);
+    const canEditPayments = Boolean(body.canEditPayments);
+
+    if (!cleanUsername || cleanUsername.length < 3) {
+      return {
+        statusCode: 400,
+        headers: corsHeaders,
+        body: JSON.stringify({
+          ok: false,
+          message: 'يرجى إدخال معرف مشرف Telegram صالح يبدأ بـ @.',
+        }),
+      };
+    }
+
+    const randomHex = Array.from({ length: 16 }, () =>
+      Math.floor(Math.random() * 16).toString(16)
+    ).join('');
+    const token = `SUP_${randomHex}`;
+    const now = new Date();
+    const expires = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    memoryTokens.set(token, {
+      token,
+      userId: `sup-invite-${cleanUsername.toLowerCase()}`,
+      fullName: displayName,
+      role: 'supervisor',
+      invitedUsername: cleanUsername,
+      canViewFinancialDetails,
+      canEditPayments,
+      createdAt: now.toISOString(),
+      expiresAt: expires.toISOString(),
+      used: false,
+    });
+
+    const botUsername = cachedBotUsername || 'Nursing2027GradBot';
+    return {
+      statusCode: 200,
+      headers: corsHeaders,
+      body: JSON.stringify({
+        ok: true,
+        token,
+        invitedUsername: cleanUsername,
+        fullName: displayName,
+        canViewFinancialDetails,
+        canEditPayments,
+        botUsername: cachedBotUsername || undefined,
+        deepLinkUrl: `https://t.me/${botUsername}?start=${token}`,
+        expiresAt: expires.toISOString(),
+      }),
+    };
+  }
+
+  // POST /api/telegram/send-financial-report
+  if (event.httpMethod === 'POST' && path.endsWith('/send-financial-report')) {
+    const {
+      reportMode = 'detailed',
+      detailedText = '',
+      summaryText = '',
+      recipients = [],
+    } = body;
+
+    if (!botToken || botToken === 'YOUR_TELEGRAM_BOT_TOKEN') {
+      return {
+        statusCode: 503,
+        headers: corsHeaders,
+        body: JSON.stringify({
+          ok: false,
+          sentCount: 0,
+          failedCount: Array.isArray(recipients) ? recipients.length : 0,
+          results: [],
+          message: 'TELEGRAM_BOT_TOKEN غير مضاف في إعدادات البيئة.',
+        }),
+      };
+    }
+
+    let sentCount = 0;
+    let failedCount = 0;
+    const results: any[] = [];
+
+    for (const rec of Array.isArray(recipients) ? recipients : []) {
+      const cid = String(rec?.chatId || '').trim();
+      const fullName = String(rec?.fullName || 'مشرف').trim();
+      const role = String(rec?.role || '').trim();
+      const isVerifiedSupervisor = Boolean(rec?.isVerifiedSupervisor);
+      const canViewFinancialDetails = Boolean(rec?.canViewFinancialDetails);
+
+      if (
+        !cid ||
+        !/^-?\d{5,15}$/.test(cid) ||
+        !isVerifiedSupervisor ||
+        (role !== 'supervisor' && role !== 'admin')
+      ) {
+        failedCount++;
+        results.push({
+          chatId: cid,
+          fullName,
+          deliveredMode: 'summary_only',
+          ok: false,
+        });
+        continue;
+      }
+
+      const effectiveMode: 'detailed' | 'summary_only' =
+        reportMode === 'detailed' && canViewFinancialDetails ? 'detailed' : 'summary_only';
+      const textToSend =
+        effectiveMode === 'detailed'
+          ? String(detailedText || summaryText).trim()
+          : String(summaryText).trim();
+
+      try {
+        const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: cid,
+            text: textToSend,
+            parse_mode: 'HTML',
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: '📊 فتح مركز الإدارة المالية والمشرفين', url: `${DEFAULT_SITE_URL}/#admin_dashboard` }],
+              ],
+            },
+          }),
+        });
+        const d: any = await tgRes.json();
+        if (tgRes.ok && d?.ok) {
+          sentCount++;
+          results.push({ chatId: cid, fullName, deliveredMode: effectiveMode, ok: true });
+        } else {
+          failedCount++;
+          results.push({ chatId: cid, fullName, deliveredMode: effectiveMode, ok: false });
+        }
+      } catch {
+        failedCount++;
+        results.push({ chatId: cid, fullName, deliveredMode: effectiveMode, ok: false });
+      }
+    }
+
+    return {
+      statusCode: 200,
+      headers: corsHeaders,
+      body: JSON.stringify({
+        ok: sentCount > 0,
+        sentCount,
+        failedCount,
+        results,
+        message: `تم إرسال التقرير المالي إلى (${sentCount}) مشرف مفعّل.`,
       }),
     };
   }

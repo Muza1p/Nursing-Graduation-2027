@@ -2483,28 +2483,28 @@ export const ScrubStudentManagementSection: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-white font-bold mb-1.5">
-                    رقم الهاتف (اختياري):
+                  <label className="block text-slate-300 font-bold mb-1.5">
+                    رقم الموبايل أو أي ملاحظة (اختياري — غير ضروري):
                   </label>
                   <input
-                    type="tel"
+                    type="text"
                     value={newPhone}
                     onChange={(e) => setNewPhone(e.target.value)}
-                    placeholder="077XXXXXXXX"
-                    className="w-full px-3 py-2.5 rounded-xl bg-[#0A0D12] border border-white/10 text-white font-mono"
+                    placeholder="اختياري — أي شيء أو فارغ"
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#0A0D12] border border-white/10 text-white"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-white font-bold mb-1.5">
-                    رقم القيد (اختياري):
+                  <label className="block text-slate-300 font-bold mb-1.5">
+                    رقم القيد أو الشعبة (اختياري — غير ضروري):
                   </label>
                   <input
                     type="text"
                     value={newInstId}
                     onChange={(e) => setNewInstId(e.target.value)}
-                    placeholder="NUR-2026-..."
-                    className="w-full px-3 py-2.5 rounded-xl bg-[#0A0D12] border border-white/10 text-white font-mono"
+                    placeholder="اختياري — أي شيء أو فارغ"
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#0A0D12] border border-white/10 text-white"
                   />
                 </div>
               </div>
@@ -2751,26 +2751,28 @@ export const ScrubStudentManagementSection: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-white font-bold mb-1">
-                    رقم الهاتف:
+                  <label className="block text-slate-300 font-bold mb-1">
+                    رقم الموبايل (اختياري):
                   </label>
                   <input
-                    type="tel"
+                    type="text"
                     value={editPhone}
                     onChange={(e) => setEditPhone(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl bg-[#0A0D12] border border-white/10 text-white font-mono"
+                    placeholder="اختياري — أي شيء أو فارغ"
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#0A0D12] border border-white/10 text-white"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-white font-bold mb-1">
-                    رقم القيد:
+                  <label className="block text-slate-300 font-bold mb-1">
+                    رقم القيد أو الشعبة (اختياري):
                   </label>
                   <input
                     type="text"
                     value={editInstId}
                     onChange={(e) => setEditInstId(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl bg-[#0A0D12] border border-white/10 text-white font-mono"
+                    placeholder="اختياري — أي شيء أو فارغ"
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#0A0D12] border border-white/10 text-white"
                   />
                 </div>
               </div>
@@ -3465,17 +3467,57 @@ export const ScrubStudentManagementSection: React.FC = () => {
               }}
               className="space-y-4 text-xs"
             >
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 <label className="block text-white font-bold">
-                  ابحث واختر اسم الطالب: *
+                  ابحث واختر اسم الطالب المسجل ({activeStudents.length} طالب/طالبة): *
                 </label>
-                <input
-                  type="text"
-                  value={quickManualStudentQuery}
-                  onChange={(e) => setQuickManualStudentQuery(e.target.value)}
-                  placeholder="اكتب جزءاً من اسم الطالب للتصفية..."
-                  className="w-full px-3.5 py-2 rounded-xl bg-[#0A0D12] border border-white/15 text-white"
-                />
+                <div className="relative">
+                  <Search className="w-4 h-4 text-[#35D6C5] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={quickManualStudentQuery}
+                    onChange={(e) => setQuickManualStudentQuery(e.target.value)}
+                    placeholder="ابحث باسم الطالب أو الرقم التسلسلي أو الشعبة..."
+                    className="w-full pr-9 pl-3 py-2 rounded-xl bg-[#0A0D12] border border-white/15 text-white"
+                  />
+                </div>
+                <div className="max-h-36 overflow-y-auto rounded-xl bg-[#0A0D12] border border-white/10 divide-y divide-white/5">
+                  {activeStudents
+                    .filter((s) =>
+                      !quickManualStudentQuery.trim()
+                        ? true
+                        : s.fullName.includes(quickManualStudentQuery.trim()) ||
+                          s.normalizedName.includes(
+                            normalizeArabicName(quickManualStudentQuery)
+                          ) ||
+                          String(s.studentNumber) === quickManualStudentQuery.trim()
+                    )
+                    .slice(0, 50)
+                    .map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => {
+                          setQuickManualStudentId(s.id);
+                          if (s.remainingBalanceIQD > 0) {
+                            setPayAmountInput(s.remainingBalanceIQD);
+                          }
+                        }}
+                        className={`w-full px-3 py-1.5 text-right flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                          quickManualStudentId === s.id
+                            ? 'bg-[#35D6C5]/20 text-white font-extrabold'
+                            : 'hover:bg-white/5 text-slate-300'
+                        }`}
+                      >
+                        <span>
+                          ت ({s.studentNumber}) — {s.fullName}
+                        </span>
+                        <span className="font-mono text-[10px] text-amber-300">
+                          المتبقي: {s.remainingBalanceIQD.toLocaleString()} د.ع
+                        </span>
+                      </button>
+                    ))}
+                </div>
                 <select
                   required
                   value={quickManualStudentId}
@@ -3489,7 +3531,7 @@ export const ScrubStudentManagementSection: React.FC = () => {
                   }}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#0A0D12] border border-[#35D6C5]/40 text-white font-bold"
                 >
-                  <option value="">-- اختر الطالب من القائمة --</option>
+                  <option value="">-- أو اختر الطالب من القائمة المنسدلة --</option>
                   {activeStudents
                     .filter((s) =>
                       !quickManualStudentQuery.trim()
@@ -3497,7 +3539,8 @@ export const ScrubStudentManagementSection: React.FC = () => {
                         : s.fullName.includes(quickManualStudentQuery.trim()) ||
                           s.normalizedName.includes(
                             normalizeArabicName(quickManualStudentQuery)
-                          )
+                          ) ||
+                          String(s.studentNumber) === quickManualStudentQuery.trim()
                     )
                     .map((s) => (
                       <option key={s.id} value={s.id}>

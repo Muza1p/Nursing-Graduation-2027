@@ -28,6 +28,7 @@ import {
   BulkStudentParsedRow,
   BulkStudentParseErrorLine,
   BulkImportRowDecision,
+  BulkPaymentAdditionRow,
 } from '../types';
 import { calculatePaymentStatus, LocalStorageManager } from './storage';
 import { OFFICIAL_244_ROSTER, OfficialRosterStudent } from './officialRosterData';
@@ -741,6 +742,8 @@ export async function recordSystemAuditLog(entry: {
   amountIQD?: number;
   studentId?: string;
   studentName?: string;
+  previousValue?: string;
+  newValue?: string;
   operationCategory?: AuditLogEntry['operationCategory'];
   entityType: AuditLogEntry['entityType'];
 }): Promise<AuditLogEntry> {
@@ -762,6 +765,8 @@ export async function recordSystemAuditLog(entry: {
     amountIQD: entry.amountIQD,
     studentId: entry.studentId,
     studentName: entry.studentName,
+    previousValue: entry.previousValue,
+    newValue: entry.newValue,
     operationCategory: entry.operationCategory,
     timestamp: displayTime,
     isoTimestamp: nowIso,
@@ -781,6 +786,8 @@ export async function recordSystemAuditLog(entry: {
     amountIQD: logEntry.amountIQD,
     studentId: logEntry.studentId,
     studentName: logEntry.studentName,
+    previousValue: logEntry.previousValue,
+    newValue: logEntry.newValue,
     operationCategory: logEntry.operationCategory,
     isoTimestamp: nowIso,
     entityType: logEntry.entityType,
@@ -3395,11 +3402,345 @@ export function exportFinancialActivityReportExcelXLS(params: {
         <th style="border:1px solid #475569;padding:6px;">السبب</th>
       </tr>
     </thead>
+      </tr>
+    </thead>
     <tbody>${auditRows}</tbody>
   </table>
 </body>
 </html>`;
 }
 
+// ============================================================================
+// SECTION 6: BULK PAYMENT ADDITION PARSER & BATCH EXECUTOR
+// ============================================================================
 
+export function parseBulkPaymentAdditionsInput(params: {
+  rawText?: string;
+  manualRows?: Array<{
+    inputName: string;
+    amountIQD: number;
+    eventTarget?: PaymentEventTarget;
+    paymentMethod?: PaymentMethod;
+    paymentDate?: string;
+    notes?: string;
+  }>;
+  defaultEventTarget: PaymentEventTarget;
+  defaultPaymentMethod: PaymentMethod;
+  defaultPaymentDate: string;
+  existingStudents: ScrubStudent[];
+  existingPayments: StudentPayment[];
+}): BulkPaymentAdditionRow[] {
+  const {
+    rawText,
+    manualRows,
+    defaultEventTarget,
+    defaultPaymentMethod,
+    defaultPaymentDate,
+    existingStudents,
+    existingPayments,
+  } = params;
 
+  const activeStudents = existingStudents.filter((s) => s.status === 'active');
+  const candidateEntries: Array<{
+    inputName: string;
+    amountIQD: number;
+    eventTarget: PaymentEventTarget;
+    paymentMethod: PaymentMethod;
+    paymentDate: string;
+    notes?: string;
+  }> = [];
+
+  if (Array.isArray(manualRows) && manualRows.length > 0) {
+    for (const r of manualRows) {
+      if (!r.inputName?.trim()) continue;
+      candidateEntries.push({
+        inputName: r.inputName.trim(),
+        amountIQD: Math.round(Number(r.amountIQD) || 0),
+        eventTarget: r.eventTarget || defaultEventTarget,
+        paymentMethod: r.paymentMethod || defaultPaymentMethod,
+        paymentDate: r.paymentDate || defaultPaymentDate,
+        notes: r.notes?.trim() || undefined,
+      });
+    }
+  }
+
+  if (rawText && rawText.trim()) {
+    const lines = rawText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    for (const line of lines) {
+      const normalizedDigits = line.replace(/[٠-٩]/g, (d) =>
+        String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+      );
+      const parts = normalizedDigits
+        .split(/\t|,|;|\||—|-/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+
+      let extractedName = '';
+      let extractedAmount = 0;
+      let extractedNotes = '';
+
+      if (parts.length >= 2) {
+        const numMatch = parts[1].replace(/,/g, '').match(/\d+/);
+        if (numMatch) {
+          extractedName = parts[0].replace(/^\d+[\.\-\)]\s*/, '').trim();
+          extractedAmount = Number(numMatch[0]);
+          extractedNotes = parts.slice(2).join(' - ').trim();
+        }
+      }
+
+      if (!extractedName) {
+        const inlineMatch = normalizedDigits.match(
+          /^(?:\d+[\.\-\)]\s*)?([^\d]+?)\s+(\d[\d,]*)(?:\s+(.*))?$/
+        );
+        if (inlineMatch) {
+          extractedName = inlineMatch[1].trim();
+          extractedAmount = Number(inlineMatch[2].replace(/,/g, ''));
+          extractedNotes = (inlineMatch[3] || '').trim();
+        }
+      }
+
+      if (extractedName) {
+        candidateEntries.push({
+          inputName: extractedName,
+          amountIQD: Math.round(extractedAmount || 0),
+          eventTarget: defaultEventTarget,
+          paymentMethod: defaultPaymentMethod,
+          paymentDate: defaultPaymentDate,
+          notes: extractedNotes || undefined,
+        });
+      }
+    }
+  }
+
+  return candidateEntries.map((item, idx): BulkPaymentAdditionRow => {
+    const normInput = normalizeArabicName(item.inputName);
+    let matchedStudent = activeStudents.find(
+      (s) => normalizeArabicName(s.fullName) === normInput
+    );
+
+    if (!matchedStudent && normInput) {
+      const candidates = activeStudents.filter((s) =>
+        normalizeArabicName(s.fullName).includes(normInput)
+      );
+      if (candidates.length === 1) {
+        matchedStudent = candidates[0];
+      }
+    }
+
+    if (!matchedStudent) {
+      return {
+        rowIndex: idx + 1,
+        inputName: item.inputName,
+        amountIQD: item.amountIQD,
+        eventTarget: item.eventTarget,
+        paymentMethod: item.paymentMethod,
+        paymentDate: item.paymentDate,
+        notes: item.notes,
+        matchStatus: 'not_found',
+        previousPaidIQD: 0,
+        newTotalPaidIQD: item.amountIQD,
+        remainingBalanceIQD: 0,
+        warningText: 'الطالب غير موجود في السجل الرسمي (يرجى التدقيق بالاسم)',
+        selected: false,
+      };
+    }
+
+    const isOfficial = item.eventTarget === 'official_grad';
+    const requiredFee = isOfficial
+      ? matchedStudent.officialTotalFeeIQD ?? 50000
+      : matchedStudent.totalFeeIQD || 35000;
+    const previousPaid = isOfficial
+      ? getOfficialGradPaidAmountForStudent(matchedStudent.id, existingPayments)
+      : matchedStudent.verifiedPaidIQD || 0;
+
+    const newTotal = previousPaid + item.amountIQD;
+    const remaining = Math.max(0, requiredFee - newTotal);
+
+    if (item.amountIQD <= 0) {
+      return {
+        rowIndex: idx + 1,
+        inputName: item.inputName,
+        amountIQD: item.amountIQD,
+        eventTarget: item.eventTarget,
+        paymentMethod: item.paymentMethod,
+        paymentDate: item.paymentDate,
+        notes: item.notes,
+        matchedStudent,
+        matchStatus: 'invalid_amount',
+        previousPaidIQD: previousPaid,
+        newTotalPaidIQD: previousPaid,
+        remainingBalanceIQD: Math.max(0, requiredFee - previousPaid),
+        warningText: 'المبلغ المدخل غير صالح (يجب أن يكون أكبر من صفر)',
+        selected: false,
+      };
+    }
+
+    const exceedsFee = newTotal > requiredFee;
+
+    return {
+      rowIndex: idx + 1,
+      inputName: item.inputName,
+      amountIQD: item.amountIQD,
+      eventTarget: item.eventTarget,
+      paymentMethod: item.paymentMethod,
+      paymentDate: item.paymentDate,
+      notes: item.notes,
+      matchedStudent,
+      matchStatus: exceedsFee ? 'exceeds_fee' : 'matched',
+      previousPaidIQD: previousPaid,
+      newTotalPaidIQD: newTotal,
+      remainingBalanceIQD: remaining,
+      warningText: exceedsFee
+        ? `تنبيه: إجمالي المدفوع (${newTotal.toLocaleString('en-US')}) يتجاوز المبلغ المطلوب (${requiredFee.toLocaleString('en-US')})`
+        : undefined,
+      selected: !exceedsFee,
+    };
+  });
+}
+
+export async function executeBulkPaymentAdditions(params: {
+  rows: BulkPaymentAdditionRow[];
+  existingStudents: ScrubStudent[];
+  existingPayments: StudentPayment[];
+  actorName: string;
+  actorUid?: string;
+  actorRole?: string;
+}): Promise<{
+  success: boolean;
+  addedPaymentsCount: number;
+  totalAddedIQD: number;
+  updatedStudents: ScrubStudent[];
+  updatedPayments: StudentPayment[];
+  createdPayments: StudentPayment[];
+  message: string;
+}> {
+  const {
+    rows,
+    existingStudents,
+    existingPayments,
+    actorName,
+    actorUid,
+    actorRole,
+  } = params;
+
+  const selectedRows = rows.filter(
+    (r) => r.selected && r.matchedStudent && r.amountIQD > 0
+  );
+
+  if (selectedRows.length === 0) {
+    return {
+      success: false,
+      addedPaymentsCount: 0,
+      totalAddedIQD: 0,
+      updatedStudents: existingStudents,
+      updatedPayments: existingPayments,
+      createdPayments: [],
+      message: 'يرجى تحديد دفعة واحدة صالحة على الأقل لتنفيذ الحفظ الجماعي.',
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const timeStr = nowIso.split('T')[1]?.substring(0, 5) || '12:00';
+  const createdPayments: StudentPayment[] = [];
+  let workingPayments = [...existingPayments];
+  const touchedStudentIds = new Set<string>();
+
+  for (const row of selectedRows) {
+    const stu = row.matchedStudent!;
+    const payId = `scrub-pay-bulk-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+    const newPay: StudentPayment = {
+      id: payId,
+      studentId: stu.id,
+      studentNumber: stu.studentNumber,
+      studentName: stu.fullName,
+      linkedUserId: stu.linkedUserId,
+      amountIQD: Math.round(row.amountIQD),
+      paymentType: 'installment',
+      eventTarget: row.eventTarget,
+      paymentMethod: row.paymentMethod,
+      date: row.paymentDate || nowIso.split('T')[0],
+      time: timeStr,
+      receiptNumber: `BLK-${Date.now().toString().slice(-5)}-${row.rowIndex}`,
+      recordedBy: actorName,
+      recordedByUid: actorUid || auth.currentUser?.uid || 'local-admin',
+      recordedByRole: actorRole || 'super_admin',
+      isVerified: true,
+      verificationStatus: 'verified',
+      verifiedBy: actorName,
+      verifiedAt: nowIso,
+      notes: row.notes || 'إضافة جماعية للمبالغ',
+      createdAt: nowIso,
+    };
+
+    createdPayments.push(newPay);
+    workingPayments = [newPay, ...workingPayments];
+    touchedStudentIds.add(stu.id);
+  }
+
+  const updatedStudents = existingStudents.map((stu) => {
+    if (!touchedStudentIds.has(stu.id)) return stu;
+    return recalculateStudentFinancials(
+      { ...stu, updatedAt: nowIso },
+      workingPayments
+    );
+  });
+
+  ScrubStudentStorage.saveStudents(updatedStudents);
+  ScrubStudentStorage.saveStudentPayments(workingPayments);
+
+  if (auth.currentUser) {
+    try {
+      const batch = writeBatch(db);
+      for (const p of createdPayments) {
+        const cleanPay = Object.fromEntries(
+          Object.entries(p).filter(([_, v]) => v !== undefined)
+        );
+        batch.set(doc(db, 'student_payments', p.id), cleanPay);
+      }
+      for (const stuId of Array.from(touchedStudentIds)) {
+        const updatedStu = updatedStudents.find((s) => s.id === stuId);
+        if (updatedStu) {
+          const cleanStu = Object.fromEntries(
+            Object.entries(updatedStu).filter(([_, v]) => v !== undefined)
+          );
+          batch.set(doc(db, 'scrub_students', updatedStu.id), cleanStu, {
+            merge: true,
+          });
+        }
+      }
+      await batch.commit();
+    } catch (e) {
+      console.warn('Firestore bulk payment commit notice:', e);
+    }
+  }
+
+  const totalAddedIQD = createdPayments.reduce((sum, p) => sum + p.amountIQD, 0);
+
+  await recordSystemAuditLog({
+    action: `إضافة جماعية للمبالغ (${createdPayments.length} دفعة)`,
+    performedBy: actorName,
+    actorUid,
+    actorRole,
+    affectedCount: createdPayments.length,
+    amountIQD: totalAddedIQD,
+    previousValue: `عدد الدفعات السابقة: ${existingPayments.length}`,
+    newValue: `تمت إضافة ${createdPayments.length} دفعة بإجمالي ${totalAddedIQD.toLocaleString('en-US')} د.ع`,
+    details: `تم تنفيذ إضافة جماعية لعدد (${createdPayments.length}) دفعة مالية بإجمالي (${totalAddedIQD.toLocaleString('en-US')} د.ع).`,
+    operationCategory: 'payment_added',
+    entityType: 'student_payment',
+  });
+
+  return {
+    success: true,
+    addedPaymentsCount: createdPayments.length,
+    totalAddedIQD,
+    updatedStudents,
+    updatedPayments: workingPayments,
+    createdPayments,
+    message: `تم حفظ (${createdPayments.length}) دفعة مالية جماعية بنجاح بإجمالي (${totalAddedIQD.toLocaleString('en-US')} د.ع).`,
+  };
+}

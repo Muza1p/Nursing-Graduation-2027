@@ -33,6 +33,9 @@ import {
   NotificationDeliveryLog,
   AnnouncementAudienceType,
   AnnouncementPublishStatus,
+  FinancialReportStudentItem,
+  FinancialReportTelegramLog,
+  BulkPaymentAdditionRow,
 } from '../types';
 import {
   DEFAULT_CONFIG,
@@ -97,6 +100,7 @@ import {
   getSavedReconciliation46Report,
   Reconciliation46Report,
   executeSmartBulkStudentImport,
+  executeBulkPaymentAdditions,
 } from '../services/studentManagement';
 import {
   TelegramAndAnnouncementsStorage,
@@ -112,6 +116,9 @@ import {
   verifyTelegramSubscriberSupervisorRole,
   retryFailedTelegramNotification,
   triggerAutomaticEventTelegramNotification,
+  createTelegramSupervisorInviteByUsername,
+  updateTelegramSupervisorPermissionsAndStatus,
+  sendFinancialOperationsReportToSupervisors,
 } from '../services/telegramAndAnnouncementsService';
 import {
   recordWebsiteVisitOncePerSession,
@@ -264,6 +271,7 @@ interface AppContextType {
     receiptNumber?: string;
     notes?: string;
     isVerified?: boolean;
+    adminConfirmExceedFee?: boolean;
   }) => Promise<{
     success: boolean;
     message: string;
@@ -557,11 +565,13 @@ interface AppContextType {
   telegramSubscriptions: TelegramSubscriptionRecord[];
   telegramLinkCodes: TelegramLinkCodeRecord[];
   notificationLogs: NotificationDeliveryLog[];
+  financialReportLogs: FinancialReportTelegramLog[];
   saveThreeTierAnnouncement: (params: {
     id?: string;
     title: string;
     content: string;
     audienceType: AnnouncementAudienceType;
+    targetSupervisorChatIds?: string[];
     status: AnnouncementPublishStatus;
     isImportant: boolean;
     imageUrl?: string;
@@ -601,7 +611,14 @@ interface AppContextType {
   sendTargetedTelegramNotification: (params: {
     title: string;
     messageText: string;
-    targetAudience: 'all' | 'students' | 'supervisors' | 'admins' | 'individual';
+    targetAudience:
+      | 'all'
+      | 'students'
+      | 'supervisors'
+      | 'specific_supervisors'
+      | 'admins'
+      | 'individual';
+    targetSupervisorChatIds?: string[];
     targetStudentId?: string;
     targetUserId?: string;
     targetChatIdOverride?: string;
@@ -626,6 +643,42 @@ interface AppContextType {
     success: boolean;
     newlySentCount: number;
     stillFailedCount: number;
+    message: string;
+  }>;
+  inviteTelegramSupervisorByUsername: (params: {
+    telegramUsername: string;
+    displayName: string;
+    canViewFinancialDetails: boolean;
+    canEditPayments: boolean;
+  }) => Promise<{
+    success: boolean;
+    inviteLink?: string;
+    message: string;
+  }>;
+  manageTelegramSupervisorAccess: (params: {
+    subscriptionId: string;
+    canViewFinancialDetails?: boolean;
+    canEditPayments?: boolean;
+    status?: 'active' | 'suspended' | 'unsubscribed' | 'pending_start';
+    revokeSupervisorRole?: boolean;
+  }) => Promise<{ success: boolean; message: string }>;
+  sendFinancialReportViaTelegram: (params: {
+    periodLabel: string;
+    reportMode: 'detailed' | 'summary_only';
+    items: FinancialReportStudentItem[];
+    targetSupervisorIds?: string[];
+  }) => Promise<{
+    success: boolean;
+    sentCount: number;
+    failedCount: number;
+    message: string;
+  }>;
+  executeBatchPaymentAdditions: (
+    rows: BulkPaymentAdditionRow[]
+  ) => Promise<{
+    success: boolean;
+    addedPaymentsCount: number;
+    totalAddedIQD: number;
     message: string;
   }>;
 }
@@ -672,6 +725,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [notificationLogs, setNotificationLogs] = useState<
     NotificationDeliveryLog[]
   >(() => TelegramAndAnnouncementsStorage.getNotificationLogs());
+  const [financialReportLogs, setFinancialReportLogs] = useState<
+    FinancialReportTelegramLog[]
+  >(() => TelegramAndAnnouncementsStorage.getFinancialReportLogs());
   const [financialLinkRequests, setFinancialLinkRequests] = useState<
     FinancialLinkRequest[]
   >(() => LocalStorageManager.getFinancialLinkRequests());
@@ -2207,6 +2263,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     receiptNumber?: string;
     notes?: string;
     isVerified?: boolean;
+    adminConfirmExceedFee?: boolean;
   }) => {
     if (!canManageFinances) {
       return {
@@ -2230,11 +2287,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const eventTarget: PaymentEventTarget = params.eventTarget || 'scrub_night';
 
-    // Explicit Overpayment Validation per party type
-    if (eventTarget === 'scrub_night' && amount > student.remainingBalanceIQD) {
+    // Explicit Overpayment Validation per party type (with admin confirmation override)
+    if (
+      eventTarget === 'scrub_night' &&
+      amount > student.remainingBalanceIQD &&
+      !params.adminConfirmExceedFee
+    ) {
       return {
         success: false,
-        message: `رفض عملية الدفع الزائد: المبلغ المدخل (${amount.toLocaleString()} د.ع) أكبر من الرصيد المتبقي لحفلة السكراب (${student.remainingBalanceIQD.toLocaleString()} د.ع). الحد الأقصى المسموح به هو ${student.remainingBalanceIQD.toLocaleString()} د.ع.`,
+        message: `رفض عملية الدفع الزائد: المبلغ المدخل (${amount.toLocaleString()} د.ع) أكبر من الرصيد المتبقي لحفلة السكراب (${student.remainingBalanceIQD.toLocaleString()} د.ع). الحد الأقصى المسموح به هو ${student.remainingBalanceIQD.toLocaleString()} د.ع (أو فعّل خيار التأكيد الإداري لتجاوز السقف).`,
       };
     }
 
@@ -5941,6 +6002,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     title: string;
     content: string;
     audienceType: AnnouncementAudienceType;
+    targetSupervisorChatIds?: string[];
     status: AnnouncementPublishStatus;
     isImportant: boolean;
     imageUrl?: string;
@@ -6096,7 +6158,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const sendTargetedTelegramNotification = async (params: {
     title: string;
     messageText: string;
-    targetAudience: 'all' | 'students' | 'supervisors' | 'admins' | 'individual';
+    targetAudience:
+      | 'all'
+      | 'students'
+      | 'supervisors'
+      | 'specific_supervisors'
+      | 'admins'
+      | 'individual';
+    targetSupervisorChatIds?: string[];
     targetStudentId?: string;
     targetUserId?: string;
     targetChatIdOverride?: string;
@@ -6178,6 +6247,148 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       success: res.success,
       newlySentCount: res.newlySentCount,
       stillFailedCount: res.stillFailedCount,
+      message: res.message,
+    };
+  };
+
+  const inviteTelegramSupervisorByUsername = async (params: {
+    telegramUsername: string;
+    displayName: string;
+    canViewFinancialDetails: boolean;
+    canEditPayments: boolean;
+  }) => {
+    if (!isSuperAdmin && !isAdmin) {
+      return {
+        success: false,
+        message: 'إدارة مشرفي Telegram متاحة لمدير النظام فقط.',
+      };
+    }
+    const syncedSubs = await syncAutoTelegramSubscribersFromServer({
+      existingSubscriptions: telegramSubscriptions,
+    });
+    const res = await createTelegramSupervisorInviteByUsername({
+      ...params,
+      existingSubscriptions: syncedSubs,
+      actorName: actorDisplayName,
+    });
+    setTelegramSubscriptions(res.updatedSubscriptions);
+    setAuditLogs(LocalStorageManager.getAuditLogs());
+    return {
+      success: res.success,
+      inviteLink: res.inviteLink,
+      message: res.message,
+    };
+  };
+
+  const manageTelegramSupervisorAccess = async (params: {
+    subscriptionId: string;
+    canViewFinancialDetails?: boolean;
+    canEditPayments?: boolean;
+    status?: 'active' | 'suspended' | 'unsubscribed' | 'pending_start';
+    revokeSupervisorRole?: boolean;
+  }) => {
+    if (!isSuperAdmin && !isAdmin) {
+      return {
+        success: false,
+        message: 'إدارة صلاحيات مشرفي Telegram متاحة لمدير النظام فقط.',
+      };
+    }
+    const res = await updateTelegramSupervisorPermissionsAndStatus({
+      subscriptionId: params.subscriptionId,
+      updates: {
+        canViewFinancialDetails: params.canViewFinancialDetails,
+        canEditPayments: params.canEditPayments,
+        status: params.status,
+        revokeSupervisorRole: params.revokeSupervisorRole,
+      },
+      existingSubscriptions: telegramSubscriptions,
+      actorName: actorDisplayName,
+    });
+    setTelegramSubscriptions(res.updatedSubscriptions);
+    setAuditLogs(LocalStorageManager.getAuditLogs());
+    return {
+      success: true,
+      message: res.message,
+    };
+  };
+
+  const sendFinancialReportViaTelegram = async (params: {
+    periodLabel: string;
+    reportMode: 'detailed' | 'summary_only';
+    items: FinancialReportStudentItem[];
+    targetSupervisorIds?: string[];
+  }) => {
+    if (!canManageFinances && !isSuperAdmin && !isAdmin) {
+      return {
+        success: false,
+        sentCount: 0,
+        failedCount: 0,
+        message: 'غير مصرح لك بإرسال تقارير العمليات المالية.',
+      };
+    }
+
+    const syncedSubs = await syncAutoTelegramSubscribersFromServer({
+      existingSubscriptions: telegramSubscriptions,
+    });
+    setTelegramSubscriptions(syncedSubs);
+
+    const targetSupervisors =
+      params.targetSupervisorIds && params.targetSupervisorIds.length > 0
+        ? syncedSubs.filter(
+            (s) =>
+              params.targetSupervisorIds!.includes(s.id) ||
+              params.targetSupervisorIds!.includes(s.chatId)
+          )
+        : syncedSubs;
+
+    const res = await sendFinancialOperationsReportToSupervisors({
+      periodLabel: params.periodLabel,
+      reportMode: params.reportMode,
+      items: params.items,
+      targetSupervisors,
+      actorName: actorDisplayName,
+      actorUid: firebaseUser?.uid,
+    });
+
+    setFinancialReportLogs(res.updatedLogs);
+    setAuditLogs(LocalStorageManager.getAuditLogs());
+    return {
+      success: res.success,
+      sentCount: res.sentCount,
+      failedCount: res.failedCount,
+      message: res.message,
+    };
+  };
+
+  const executeBatchPaymentAdditions = async (rows: BulkPaymentAdditionRow[]) => {
+    if (!canManageFinances && !isSuperAdmin && !isAdmin) {
+      return {
+        success: false,
+        addedPaymentsCount: 0,
+        totalAddedIQD: 0,
+        message: 'غير مصرح لك بإضافة الدفعات المالية الجماعية.',
+      };
+    }
+
+    const res = await executeBulkPaymentAdditions({
+      rows,
+      existingStudents: scrubStudents,
+      existingPayments: studentPayments,
+      actorName: actorDisplayName,
+      actorUid: firebaseUser?.uid,
+      actorRole: isSuperAdmin ? 'super_admin' : 'moderator',
+    });
+
+    if (res.success) {
+      setScrubStudents(res.updatedStudents);
+      setStudentPayments(res.updatedPayments);
+      setAuditLogs(LocalStorageManager.getAuditLogs());
+    }
+
+    return {
+      success: res.success,
+      addedPaymentsCount: res.addedPaymentsCount,
+      totalAddedIQD: res.totalAddedIQD,
       message: res.message,
     };
   };
@@ -6298,6 +6509,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         telegramSubscriptions,
         telegramLinkCodes,
         notificationLogs,
+        financialReportLogs,
         saveThreeTierAnnouncement,
         removeThreeTierAnnouncement,
         markAnnouncementAsRead,
@@ -6308,6 +6520,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         syncTelegramSubscribersFromBot,
         setTelegramSubscriberVerifiedSupervisor,
         retryFailedTelegramLog,
+        inviteTelegramSupervisorByUsername,
+        manageTelegramSupervisorAccess,
+        sendFinancialReportViaTelegram,
+        executeBatchPaymentAdditions,
       }}
     >
       {children}

@@ -18,6 +18,8 @@ import {
   NotificationDeliveryLog,
   ScrubStudent,
   Graduate,
+  FinancialReportStudentItem,
+  FinancialReportTelegramLog,
 } from '../types';
 import { recordSystemAuditLog } from './studentManagement';
 
@@ -26,6 +28,7 @@ const TELEGRAM_SUBS_STORAGE_KEY = 'nursing2027_telegram_subs_v1';
 const TELEGRAM_CODES_STORAGE_KEY = 'nursing2027_telegram_codes_v1';
 const NOTIFICATION_LOGS_STORAGE_KEY = 'nursing2027_notification_logs_v1';
 const AUTO_NOTIF_SETTINGS_STORAGE_KEY = 'nursing2027_auto_telegram_settings_v1';
+const FINANCIAL_REPORT_LOGS_STORAGE_KEY = 'nursing2027_fin_report_tg_logs_v1';
 
 export interface AutomaticTelegramNotificationSettings {
   enabled: boolean;
@@ -224,6 +227,60 @@ export class TelegramAndAnnouncementsStorage {
       // ignore
     }
   }
+
+  static getFinancialReportLogs(): FinancialReportTelegramLog[] {
+    try {
+      const raw = localStorage.getItem(FINANCIAL_REPORT_LOGS_STORAGE_KEY);
+      if (!raw) return [];
+      return JSON.parse(raw) as FinancialReportTelegramLog[];
+    } catch {
+      return [];
+    }
+  }
+
+  static saveFinancialReportLogs(list: FinancialReportTelegramLog[]): void {
+    try {
+      localStorage.setItem(
+        FINANCIAL_REPORT_LOGS_STORAGE_KEY,
+        JSON.stringify(list.slice(0, 200))
+      );
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function buildTelegramAnnouncementMessage(params: {
+  title: string;
+  content: string;
+  audienceType: AnnouncementAudienceType;
+  publisherName?: string;
+  publishDate?: string;
+  publishTime?: string;
+  linkUrl?: string;
+}): string {
+  const {
+    title,
+    content,
+    audienceType,
+    publisherName = 'اللجنة التنظيمية العليا — دفعة 2027',
+    publishDate = new Date().toISOString().split('T')[0],
+    publishTime = new Date().toISOString().split('T')[1]?.substring(0, 5) || '12:00',
+    linkUrl,
+  } = params;
+
+  const audienceBadgeArabic =
+    audienceType === 'general'
+      ? '🌐 إعلان عام — تخرج دفعة التمريض 2027'
+      : audienceType === 'students'
+      ? '🎓 إعلان خاص بالطلاب — دفعة التمريض 2027'
+      : audienceType === 'specific_supervisors'
+      ? '🛡️ إعلان موجه لمشرفين محددين — دفعة التمريض 2027'
+      : '🛡️ إعلان داخلي خاص بالمشرفين والمنظمين';
+
+  const linkSection = linkUrl?.trim() ? `\n\n🔗 الرابط المرفق: ${linkUrl.trim()}` : '';
+
+  return `${audienceBadgeArabic}\n📌 <b>${title.trim()}</b>\n\n${content.trim()}${linkSection}\n\n✍️ الناشر: ${publisherName}\n📅 التاريخ: ${publishDate} (${publishTime})`;
 }
 
 export function normalizeAnnouncement(a: Partial<Announcement> & { id: string }): Announcement {
@@ -241,6 +298,9 @@ export function normalizeAnnouncement(a: Partial<Announcement> & { id: string })
     publisherUid: a.publisherUid,
     isImportant: Boolean(a.isImportant),
     audienceType: a.audienceType || 'general',
+    targetSupervisorChatIds: Array.isArray(a.targetSupervisorChatIds)
+      ? a.targetSupervisorChatIds
+      : undefined,
     status: a.status || 'published',
     imageUrl: a.imageUrl || undefined,
     linkUrl: a.linkUrl || undefined,
@@ -304,6 +364,7 @@ export async function createOrUpdateAnnouncement(params: {
   title: string;
   content: string;
   audienceType: AnnouncementAudienceType;
+  targetSupervisorChatIds?: string[];
   status: AnnouncementPublishStatus;
   isImportant: boolean;
   imageUrl?: string;
@@ -323,6 +384,7 @@ export async function createOrUpdateAnnouncement(params: {
     title,
     content,
     audienceType,
+    targetSupervisorChatIds,
     status,
     isImportant,
     imageUrl,
@@ -354,6 +416,8 @@ export async function createOrUpdateAnnouncement(params: {
     publisherUid: publisherUid || auth.currentUser?.uid,
     isImportant,
     audienceType,
+    targetSupervisorChatIds:
+      audienceType === 'specific_supervisors' ? targetSupervisorChatIds || [] : undefined,
     status,
     imageUrl: imageUrl?.trim() || undefined,
     linkUrl: linkUrl?.trim() || undefined,
@@ -364,48 +428,47 @@ export async function createOrUpdateAnnouncement(params: {
 
   let telegramResult: { sentCount: number; failedCount: number; message: string } | undefined;
 
-  // Check if automatic notification settings should auto-dispatch on new published announcement
   const autoSettings = TelegramAndAnnouncementsStorage.getAutoNotificationSettings();
   const shouldAutoDispatch =
     !existing &&
     status === 'published' &&
     autoSettings.enabled &&
-    ((audienceType === 'supervisors' && autoSettings.onSupervisorAnnouncement) ||
-      (audienceType !== 'supervisors' && autoSettings.onNewAnnouncement));
+    (((audienceType === 'supervisors' || audienceType === 'specific_supervisors') &&
+      autoSettings.onSupervisorAnnouncement) ||
+      (audienceType !== 'supervisors' &&
+        audienceType !== 'specific_supervisors' &&
+        autoSettings.onNewAnnouncement));
 
-  // Dispatch Telegram notification if status is 'published' and (sendTelegramNow or shouldAutoDispatch)
   if (status === 'published' && (sendTelegramNow || shouldAutoDispatch)) {
-    // First sync any new /start subscribers from server so nobody is missed
     const syncedSubs = await syncAutoTelegramSubscribersFromServer({
       existingSubscriptions: telegramSubscriptions,
     });
 
     const targetAudienceMap: Record<
       AnnouncementAudienceType,
-      'all' | 'students' | 'supervisors'
+      'all' | 'students' | 'supervisors' | 'specific_supervisors'
     > = {
       general: 'all',
       students: 'students',
       supervisors: 'supervisors',
+      specific_supervisors: 'specific_supervisors',
     };
 
-    const audienceBadgeArabic =
-      audienceType === 'general'
-        ? '🌐 إعلان عام — تخرج دفعة التمريض 2027'
-        : audienceType === 'students'
-        ? '🎓 إعلان خاص بالطلاب — دفعة التمريض 2027'
-        : '🛡️ إعلان داخلي خاص بالمشرفين والمنظمين';
-
-    const linkSection = announcement.linkUrl
-      ? `\n\n🔗 الرابط المرفق: ${announcement.linkUrl}`
-      : '';
-
-    const formattedTelegramMessage = `${audienceBadgeArabic}\n📌 <b>${announcement.title}</b>\n\n${announcement.content}${linkSection}\n\n✍️ الناشر: ${announcement.publisherName}\n📅 التاريخ: ${announcement.publishDate} (${announcement.publishTime})`;
+    const formattedTelegramMessage = buildTelegramAnnouncementMessage({
+      title: announcement.title,
+      content: announcement.content || '',
+      audienceType,
+      publisherName: announcement.publisherName,
+      publishDate: announcement.publishDate,
+      publishTime: announcement.publishTime,
+      linkUrl: announcement.linkUrl,
+    });
 
     const dispatchRes = await dispatchTelegramNotification({
       title: announcement.title,
       messageText: formattedTelegramMessage,
       targetAudience: targetAudienceMap[audienceType],
+      targetSupervisorChatIds: announcement.targetSupervisorChatIds,
       relatedAnnouncementId: announcement.id,
       imageUrl: announcement.imageUrl,
       linkUrl: announcement.linkUrl,
@@ -437,7 +500,6 @@ export async function createOrUpdateAnnouncement(params: {
   TelegramAndAnnouncementsStorage.saveAnnouncements(updatedList);
   syncPublishedAnnouncementsToBotServer(updatedList).catch(() => {});
 
-  // Persist to Firestore if authenticated
   if (auth.currentUser) {
     try {
       const cleanDoc = Object.fromEntries(
@@ -453,11 +515,15 @@ export async function createOrUpdateAnnouncement(params: {
     action: existing ? 'تعديل إعلان في نظام الإعلانات الثلاثي' : 'نشر/إنشاء إعلان جديد',
     performedBy: publisherName,
     actorUid: publisherUid,
+    previousValue: existing ? existing.title : undefined,
+    newValue: announcement.title,
     details: `${existing ? 'تم تحديث' : 'تم إنشاء'} إعلان "${announcement.title}" — النوع: (${
       audienceType === 'general'
         ? 'إعلان عام'
         : audienceType === 'students'
         ? 'إعلان الطلاب'
+        : audienceType === 'specific_supervisors'
+        ? 'مشرفون محددون'
         : 'إعلان المشرفين'
     }) — الحالة: (${
       status === 'published' ? 'منشور' : status === 'draft' ? 'مسودة' : 'مؤرشف'
@@ -1194,7 +1260,14 @@ export async function fetchTelegramBotServerStatus(): Promise<{
 export async function dispatchTelegramNotification(params: {
   title: string;
   messageText: string;
-  targetAudience: 'all' | 'students' | 'supervisors' | 'admins' | 'individual';
+  targetAudience:
+    | 'all'
+    | 'students'
+    | 'supervisors'
+    | 'specific_supervisors'
+    | 'admins'
+    | 'individual';
+  targetSupervisorChatIds?: string[];
   targetStudentId?: string;
   targetUserId?: string;
   targetChatIdOverride?: string;
@@ -1218,6 +1291,7 @@ export async function dispatchTelegramNotification(params: {
     title,
     messageText,
     targetAudience,
+    targetSupervisorChatIds,
     targetStudentId,
     targetUserId,
     targetChatIdOverride,
@@ -1231,7 +1305,6 @@ export async function dispatchTelegramNotification(params: {
     isAutomaticEvent = false,
   } = params;
 
-  // Deduplication check for automatic events or repeated idempotency keys
   const existingLogs = TelegramAndAnnouncementsStorage.getNotificationLogs();
   const duplicateLog = existingLogs.find(
     (l) => l.idempotencyKey === idempotencyKey && l.sentCount > 0
@@ -1247,7 +1320,6 @@ export async function dispatchTelegramNotification(params: {
     };
   }
 
-  // Also check if this announcement was already successfully delivered to certain chatIds in previous logs
   const alreadyDeliveredForAnnouncement = new Set<string>();
   if (relatedAnnouncementId) {
     for (const prevLog of existingLogs) {
@@ -1261,9 +1333,13 @@ export async function dispatchTelegramNotification(params: {
     }
   }
 
-  // Filter active subscribers matching targetAudience with strict Student & Supervisor Role Verification
   const eligibleSubs = subscriptions.filter((sub) => {
-    if (sub.status !== 'active' || sub.notificationsEnabled === false || !sub.chatId) {
+    if (
+      sub.status !== 'active' ||
+      sub.notificationsEnabled === false ||
+      !sub.chatId ||
+      String(sub.chatId).startsWith('PENDING_')
+    ) {
       return false;
     }
     const subRole = sub.role || sub.category || 'public';
@@ -1274,6 +1350,11 @@ export async function dispatchTelegramNotification(params: {
       if (targetUserId && sub.userId === targetUserId) return true;
       return false;
     }
+    if (targetAudience === 'specific_supervisors') {
+      if (!isVerifiedSupervisorOrAdminSubscriber(sub)) return false;
+      const targetSet = new Set((targetSupervisorChatIds || []).map((c) => String(c).trim()));
+      return targetSet.has(String(sub.chatId).trim()) || targetSet.has(sub.id);
+    }
     if (targetAudience === 'students') {
       return isVerifiedStudentSubscriber(sub);
     }
@@ -1283,7 +1364,7 @@ export async function dispatchTelegramNotification(params: {
     if (targetAudience === 'admins') {
       return subRole === 'admin';
     }
-    return true; // 'all' (1. الجميع — يصل لجميع المشتركين المفعلين)
+    return true;
   });
 
   const chatIds = Array.from(
@@ -1653,3 +1734,484 @@ export async function triggerAutomaticEventTelegramNotification(params: {
     message: res.message,
   };
 }
+
+// ============================================================================
+// SECTION 3 & 8: TELEGRAM SUPERVISOR MANAGEMENT & FINANCIAL REPORTS DISPATCH
+// ============================================================================
+
+export async function createTelegramSupervisorInviteByUsername(params: {
+  telegramUsername: string;
+  displayName: string;
+  canViewFinancialDetails: boolean;
+  canEditPayments: boolean;
+  existingSubscriptions: TelegramSubscriptionRecord[];
+  actorName: string;
+}): Promise<{
+  success: boolean;
+  record?: TelegramSubscriptionRecord;
+  updatedSubscriptions: TelegramSubscriptionRecord[];
+  inviteLink?: string;
+  message: string;
+}> {
+  const {
+    telegramUsername,
+    displayName,
+    canViewFinancialDetails,
+    canEditPayments,
+    existingSubscriptions,
+    actorName,
+  } = params;
+
+  const cleanUsername = telegramUsername.replace(/^@/, '').trim();
+  const cleanName = displayName.trim() || `@${cleanUsername}`;
+  if (!cleanUsername) {
+    return {
+      success: false,
+      updatedSubscriptions: existingSubscriptions,
+      message: 'يرجى إدخال معرف مشرف Telegram (@username) بشكل صحيح.',
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+
+  // Check if already exists in active subscriptions by @username
+  const existingMatch = existingSubscriptions.find(
+    (s) =>
+      s.telegramUsername &&
+      s.telegramUsername.replace(/^@/, '').toLowerCase() === cleanUsername.toLowerCase()
+  );
+
+  if (existingMatch && !String(existingMatch.chatId).startsWith('PENDING_')) {
+    const promoted: TelegramSubscriptionRecord = {
+      ...existingMatch,
+      fullName: cleanName,
+      role: 'supervisor',
+      category: 'supervisor',
+      isVerifiedRole: true,
+      roleVerifiedByAdmin: true,
+      canViewFinancialDetails,
+      canEditPayments,
+      status: 'active',
+      notificationsEnabled: true,
+      updatedAt: nowIso,
+    };
+
+    const updatedSubscriptions = existingSubscriptions.map((s) =>
+      s.id === existingMatch.id ? promoted : s
+    );
+    TelegramAndAnnouncementsStorage.saveTelegramSubscriptions(updatedSubscriptions);
+
+    if (auth.currentUser) {
+      const cleanDoc = Object.fromEntries(
+        Object.entries(promoted).filter(([_, v]) => v !== undefined)
+      );
+      setDoc(doc(db, 'telegram_subscriptions', promoted.id), cleanDoc, {
+        merge: true,
+      }).catch(() => {});
+    }
+
+    await recordSystemAuditLog({
+      action: 'ترقية مشترك حالي في البوت إلى مشرف Telegram موثق',
+      performedBy: actorName,
+      previousValue: existingMatch.role || 'public',
+      newValue: 'supervisor',
+      details: `تمت ترقية @${cleanUsername} (${cleanName}) إلى مشرف Telegram مع Chat ID موثق (${promoted.chatId}).`,
+      operationCategory: 'supervisor_action',
+      entityType: 'supervisor',
+    });
+
+    return {
+      success: true,
+      record: promoted,
+      updatedSubscriptions,
+      message: `تم ربط وتوثيق المشرف @${cleanUsername} فوراً لوجود Chat ID مفعل (${promoted.chatId}) في البوت!`,
+    };
+  }
+
+  let inviteToken = `SUP_${Math.random().toString(16).slice(2, 10)}${Date.now().toString(16)}`;
+  let inviteLink = `https://t.me/Rawan2005_bot?start=${inviteToken}`;
+
+  try {
+    const res = await fetch('/api/telegram/supervisor-invite', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        telegramUsername: cleanUsername,
+        fullName: cleanName,
+        canViewFinancialDetails,
+        canEditPayments,
+      }),
+    });
+    const data = await res.json();
+    if (res.ok && data?.ok) {
+      if (data.alreadyVerified && data.subscriber?.chatId) {
+        const verifiedRec: TelegramSubscriptionRecord = {
+          id: `tg-sub-${data.subscriber.chatId}`,
+          chatId: String(data.subscriber.chatId),
+          telegramUsername: cleanUsername,
+          fullName: cleanName,
+          userId: data.subscriber.userId || `tg-sup-${data.subscriber.chatId}`,
+          role: 'supervisor',
+          category: 'supervisor',
+          isVerifiedRole: true,
+          roleVerifiedByAdmin: true,
+          canViewFinancialDetails,
+          canEditPayments,
+          status: 'active',
+          notificationsEnabled: true,
+          linkedAt: nowIso,
+          updatedAt: nowIso,
+        };
+        const updated = [
+          verifiedRec,
+          ...existingSubscriptions.filter((s) => s.chatId !== verifiedRec.chatId),
+        ];
+        TelegramAndAnnouncementsStorage.saveTelegramSubscriptions(updated);
+        return {
+          success: true,
+          record: verifiedRec,
+          updatedSubscriptions: updated,
+          message: data.message || `تم توثيق المشرف @${cleanUsername} مباشرة!`,
+        };
+      }
+      if (data.token) inviteToken = data.token;
+      if (data.deepLinkUrl) inviteLink = data.deepLinkUrl;
+    }
+  } catch {
+    // Fallback offline token
+  }
+
+  const pendingId = `tg-sup-pending-${cleanUsername.toLowerCase()}`;
+  const pendingRecord: TelegramSubscriptionRecord = {
+    id: pendingId,
+    chatId: `PENDING_${cleanUsername}`,
+    telegramUsername: cleanUsername,
+    fullName: cleanName,
+    userId: pendingId,
+    role: 'supervisor',
+    category: 'supervisor',
+    isVerifiedRole: false,
+    roleVerifiedByAdmin: true,
+    canViewFinancialDetails,
+    canEditPayments,
+    supervisorInviteToken: inviteToken,
+    supervisorInviteLink: inviteLink,
+    status: 'pending_start',
+    notificationsEnabled: false,
+    linkedAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  const filtered = existingSubscriptions.filter(
+    (s) =>
+      s.id !== pendingId &&
+      !(
+        s.telegramUsername &&
+        s.telegramUsername.toLowerCase() === cleanUsername.toLowerCase() &&
+        s.status === 'pending_start'
+      )
+  );
+  const updatedSubscriptions = [pendingRecord, ...filtered];
+  TelegramAndAnnouncementsStorage.saveTelegramSubscriptions(updatedSubscriptions);
+
+  if (auth.currentUser) {
+    const cleanDoc = Object.fromEntries(
+      Object.entries(pendingRecord).filter(([_, v]) => v !== undefined)
+    );
+    setDoc(doc(db, 'telegram_subscriptions', pendingId), cleanDoc, {
+      merge: true,
+    }).catch(() => {});
+  }
+
+  await recordSystemAuditLog({
+    action: 'إضافة دعوة مشرف Telegram بانتظار التفعيل (/start)',
+    performedBy: actorName,
+    previousValue: 'غير مضاف',
+    newValue: `@${cleanUsername} (بانتظار الضغط على Start)`,
+    details: `تمت إضافة المشرف "${cleanName}" (@${cleanUsername}) بحالة (بانتظار التفعيل) حتى يضغط /start في البوت ليتم ربط Chat ID تلقائياً.`,
+    operationCategory: 'supervisor_action',
+    entityType: 'supervisor',
+  });
+
+  return {
+    success: true,
+    record: pendingRecord,
+    updatedSubscriptions,
+    inviteLink,
+    message: `تم تسجيل المشرف @${cleanUsername} بحالة «بانتظار التفعيل». بمجرد ضغطه على Start في البوت سيتم ربط Chat ID وتفعيله تلقائياً.`,
+  };
+}
+
+export async function updateTelegramSupervisorPermissionsAndStatus(params: {
+  subscriptionId: string;
+  updates: {
+    canViewFinancialDetails?: boolean;
+    canEditPayments?: boolean;
+    status?: 'active' | 'suspended' | 'unsubscribed' | 'pending_start';
+    revokeSupervisorRole?: boolean;
+  };
+  existingSubscriptions: TelegramSubscriptionRecord[];
+  actorName: string;
+}): Promise<{
+  updatedSubscriptions: TelegramSubscriptionRecord[];
+  message: string;
+}> {
+  const { subscriptionId, updates, existingSubscriptions, actorName } = params;
+  const nowIso = new Date().toISOString();
+  let targetBefore: TelegramSubscriptionRecord | undefined;
+  let targetAfter: TelegramSubscriptionRecord | undefined;
+
+  const updatedSubscriptions = existingSubscriptions.map((sub) => {
+    if (sub.id !== subscriptionId && sub.chatId !== subscriptionId) return sub;
+    targetBefore = sub;
+
+    if (updates.revokeSupervisorRole) {
+      const demoted: TelegramSubscriptionRecord = {
+        ...sub,
+        role: 'student',
+        category: 'student',
+        roleVerifiedByAdmin: false,
+        canViewFinancialDetails: false,
+        canEditPayments: false,
+        updatedAt: nowIso,
+      };
+      targetAfter = demoted;
+      return demoted;
+    }
+
+    const nextStatus = updates.status || sub.status;
+    const modified: TelegramSubscriptionRecord = {
+      ...sub,
+      canViewFinancialDetails:
+        typeof updates.canViewFinancialDetails === 'boolean'
+          ? updates.canViewFinancialDetails
+          : sub.canViewFinancialDetails,
+      canEditPayments:
+        typeof updates.canEditPayments === 'boolean'
+          ? updates.canEditPayments
+          : sub.canEditPayments,
+      status: nextStatus,
+      notificationsEnabled: nextStatus === 'active',
+      updatedAt: nowIso,
+    };
+    targetAfter = modified;
+    return modified;
+  });
+
+  TelegramAndAnnouncementsStorage.saveTelegramSubscriptions(updatedSubscriptions);
+
+  if (auth.currentUser && targetAfter) {
+    const cleanDoc = Object.fromEntries(
+      Object.entries(targetAfter).filter(([_, v]) => v !== undefined)
+    );
+    setDoc(doc(db, 'telegram_subscriptions', targetAfter.id), cleanDoc, {
+      merge: true,
+    }).catch(() => {});
+  }
+
+  if (targetBefore && targetAfter) {
+    await recordSystemAuditLog({
+      action: updates.revokeSupervisorRole
+        ? 'إلغاء صلاحية مشرف Telegram'
+        : 'تحديث صلاحيات/حالة مشرف Telegram',
+      performedBy: actorName,
+      previousValue: `حالة: ${targetBefore.status} | مالية: ${Boolean(targetBefore.canViewFinancialDetails)}`,
+      newValue: `حالة: ${targetAfter.status} | مالية: ${Boolean(targetAfter.canViewFinancialDetails)}`,
+      details: `تم تحديث صلاحيات مشرف Telegram "${targetAfter.fullName}" (${targetAfter.chatId}).`,
+      operationCategory: 'supervisor_action',
+      entityType: 'supervisor',
+    });
+  }
+
+  return {
+    updatedSubscriptions,
+    message: updates.revokeSupervisorRole
+      ? 'تم إلغاء صلاحية الإشراف عن المشترك بنجاح.'
+      : 'تم تحديث صلاحيات وحالة مشرف Telegram بنجاح.',
+  };
+}
+
+export function buildFinancialOperationsTelegramReportMessage(params: {
+  periodLabel: string;
+  reportMode: 'detailed' | 'summary_only';
+  items: FinancialReportStudentItem[];
+}): string {
+  const { periodLabel, reportMode, items } = params;
+  const totalAdded = items.reduce((s, i) => s + (Number(i.addedAmountIQD) || 0), 0);
+  const escapeHtml = (str: string) =>
+    String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+  const header = `📊 <b>تقرير آخر العمليات المالية</b>\n🗓 <b>الفترة:</b> ${escapeHtml(
+    periodLabel
+  )}\n🔢 <b>عدد العمليات:</b> ${items.length}\n💰 <b>إجمالي المبالغ المضافة:</b> ${totalAdded.toLocaleString(
+    'en-US'
+  )} د.ع`;
+
+  if (reportMode === 'summary_only' || items.length === 0) {
+    return `${header}\n\n🔒 <i>ملخص إجمالي للعمليات المالية — منصة تخرج دفعة التمريض 2027</i>`;
+  }
+
+  const lines = items.slice(0, 25).map((item, idx) => {
+    return (
+      `\n━━━━━━━━━━━━━━\n` +
+      `<b>${idx + 1}. الطالب:</b> ${escapeHtml(item.studentName)}${
+        item.section ? ` (${escapeHtml(item.section)})` : ''
+      }\n` +
+      `🎉 <b>الحفلة:</b> ${escapeHtml(item.partyNameArabic)}\n` +
+      `💵 <b>المدفوع السابق:</b> ${Number(item.previousPaidIQD || 0).toLocaleString('en-US')} د.ع\n` +
+      `➕ <b>المبلغ المضاف:</b> <b>${Number(item.addedAmountIQD || 0).toLocaleString('en-US')} د.ع</b>\n` +
+      `✅ <b>إجمالي المدفوع:</b> ${Number(item.newTotalPaidIQD || 0).toLocaleString('en-US')} د.ع\n` +
+      `⏳ <b>المتبقي:</b> ${Number(item.remainingBalanceIQD || 0).toLocaleString('en-US')} د.ع\n` +
+      `📌 <b>الحالة:</b> ${escapeHtml(item.paymentStatusArabic)}\n` +
+      `📅 <b>التاريخ:</b> ${escapeHtml(item.paymentDate)} | 👤 ${escapeHtml(item.recordedBy)}`
+    );
+  });
+
+  const moreNote =
+    items.length > 25 ? `\n\n<i>... و (${items.length - 25}) عملية إضافية أخرى.</i>` : '';
+
+  return `${header}${lines.join('')}${moreNote}`;
+}
+
+export async function sendFinancialOperationsReportToSupervisors(params: {
+  periodLabel: string;
+  reportMode: 'detailed' | 'summary_only';
+  items: FinancialReportStudentItem[];
+  targetSupervisors: TelegramSubscriptionRecord[];
+  actorName: string;
+  actorUid?: string;
+}): Promise<{
+  success: boolean;
+  sentCount: number;
+  failedCount: number;
+  logEntry: FinancialReportTelegramLog;
+  updatedLogs: FinancialReportTelegramLog[];
+  message: string;
+}> {
+  const {
+    periodLabel,
+    reportMode,
+    items,
+    targetSupervisors,
+    actorName,
+    actorUid,
+  } = params;
+
+  const eligibleSupervisors = targetSupervisors.filter((sub) => {
+    if (
+      sub.status !== 'active' ||
+      !sub.chatId ||
+      String(sub.chatId).startsWith('PENDING_') ||
+      !isVerifiedSupervisorOrAdminSubscriber(sub)
+    ) {
+      return false;
+    }
+    if (reportMode === 'detailed' && sub.canViewFinancialDetails === false) {
+      return false;
+    }
+    return true;
+  });
+
+  const totalAddedIQD = items.reduce((s, i) => s + (Number(i.addedAmountIQD) || 0), 0);
+  const nowIso = new Date().toISOString();
+
+  if (eligibleSupervisors.length === 0) {
+    const emptyLog: FinancialReportTelegramLog = {
+      id: `fin-rep-${Date.now()}`,
+      periodLabel,
+      reportMode,
+      operationsCount: items.length,
+      totalAddedIQD,
+      sentCount: 0,
+      failedCount: 0,
+      recipientNames: [],
+      sentBy: actorName,
+      createdAt: nowIso,
+    };
+    return {
+      success: false,
+      sentCount: 0,
+      failedCount: 0,
+      logEntry: emptyLog,
+      updatedLogs: TelegramAndAnnouncementsStorage.getFinancialReportLogs(),
+      message:
+        reportMode === 'detailed'
+          ? 'لا يوجد مشرفون مفعلون يملكون صلاحية الاطلاع المالي و Chat ID موثق لاستلام التقرير المفصل.'
+          : 'لا يوجد مشرفون مفعلون لديهم Chat ID موثق لإرسال التقرير إليهم.',
+    };
+  }
+
+  let sentCount = 0;
+  let failedCount = 0;
+
+  try {
+    const response = await fetch('/api/telegram/send-financial-report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chatIds: eligibleSupervisors.map((s) => s.chatId),
+        periodLabel,
+        reportMode,
+        items,
+        totalAddedIQD,
+        operationsCount: items.length,
+      }),
+    });
+    const data = await response.json();
+    if (response.ok && data) {
+      sentCount = Number(data.sentCount) || 0;
+      failedCount = Number(data.failedCount) || 0;
+    } else {
+      failedCount = eligibleSupervisors.length;
+    }
+  } catch {
+    failedCount = eligibleSupervisors.length;
+  }
+
+  const logEntry: FinancialReportTelegramLog = {
+    id: `fin-rep-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+    periodLabel,
+    reportMode,
+    operationsCount: items.length,
+    totalAddedIQD,
+    sentCount,
+    failedCount,
+    recipientNames: eligibleSupervisors.map((s) => s.fullName),
+    sentBy: actorName,
+    createdAt: nowIso,
+  };
+
+  const existingLogs = TelegramAndAnnouncementsStorage.getFinancialReportLogs();
+  const updatedLogs = [logEntry, ...existingLogs];
+  TelegramAndAnnouncementsStorage.saveFinancialReportLogs(updatedLogs);
+
+  await recordSystemAuditLog({
+    action:
+      reportMode === 'detailed'
+        ? 'إرسال تقرير عمليات مالية مفصل إلى المشرفين عبر Telegram'
+        : 'إرسال ملخص مالي إجمالي إلى المشرفين عبر Telegram',
+    performedBy: actorName,
+    actorUid,
+    affectedCount: items.length,
+    amountIQD: totalAddedIQD,
+    details: `تم إرسال تقرير (${periodLabel}) بعدد (${items.length}) عملية مالية إلى (${sentCount}) مشرف عبر Telegram.`,
+    operationCategory: 'telegram_notification',
+    entityType: 'telegram',
+  });
+
+  return {
+    success: sentCount > 0,
+    sentCount,
+    failedCount,
+    logEntry,
+    updatedLogs,
+    message:
+      sentCount > 0
+        ? `تم إرسال التقرير المالي بنجاح إلى (${sentCount}) مشرف عبر Telegram!`
+        : 'تعذر إرسال التقرير عبر Telegram (تأكد من إعداد TELEGRAM_BOT_TOKEN).',
+  };
+}
+

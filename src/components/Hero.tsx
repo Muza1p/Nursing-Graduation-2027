@@ -21,6 +21,9 @@ import {
   Send,
   Instagram,
   ShieldCheck,
+  ChevronUp,
+  ChevronDown,
+  X,
 } from 'lucide-react';
 
 export const Hero: React.FC = () => {
@@ -50,6 +53,7 @@ export const Hero: React.FC = () => {
   } = useMusic();
 
   const [botUsername, setBotUsername] = useState<string>('');
+  const [isMusicBoxOpen, setIsMusicBoxOpen] = useState<boolean>(true);
 
   useEffect(() => {
     fetchTelegramBotServerStatus()
@@ -163,7 +167,7 @@ export const Hero: React.FC = () => {
                 />
                 {/* Center Golden Heart */}
                 <path
-                  d="M140 27 C140 27 128 19 128 11.5 C128 7.5 131.2 5 134.8 5 C137.2 5 139.1 6.3 140 8.2 C140.9 6.3 142.8 5 145.2 5 C148.8 5 152 7.5 152 11.5 C152 19 140 27 140 27 Z"
+                  d="M140 27 C140 27 128 19 128 11.5 C128 7.5 131.2 5 134.8 5 C137.2 5 139.1 6.3 140 8.2 C140.9 6.3 162.8 5 145.2 5 C148.8 5 152 7.5 152 11.5 C152 19 140 27 140 27 Z"
                   stroke="#E5C365"
                   strokeWidth="1.8"
                   fill="rgba(212, 175, 55, 0.12)"
@@ -266,190 +270,244 @@ export const Hero: React.FC = () => {
         </div>
 
         {/* ================================================================= */}
-        {/* 5. LUXURY EMBEDDED «أغاني التخرج» MUSIC PLAYER CARD                */}
+        {/* 5. LUXURY EMBEDDED «أغاني التخرج» MUSIC PLAYER CARD (COLLAPSIBLE) */}
         {/* ================================================================= */}
         <div className="relative z-20 max-w-2xl mx-auto mt-4 sm:mt-5">
           <div className="relative rounded-[26px] p-[1.8px] bg-gradient-to-r from-[#E5C365] via-[#B88B28] to-[#E5C365] shadow-[0_18px_48px_rgba(0,0,0,0.88),0_0_32px_rgba(212,175,55,0.22)]">
-            <div className="relative rounded-[24px] bg-gradient-to-b from-[#0B1A34]/98 via-[#071225]/99 to-[#050B18]/99 px-3.5 sm:px-6 py-4 sm:py-5 overflow-hidden">
-              {/* Top Row: Section Title "أغاني التخرج" with Golden Music Note Icon */}
-              <div className="flex items-center justify-between border-b border-[#D4AF37]/25 pb-2.5 mb-3">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-full bg-[#0E1E3C] border border-[#D4AF37]/60 flex items-center justify-center text-[#E5C365] shadow-md">
-                    <Music className="w-4 h-4" />
-                  </div>
-                  <h3 className="text-base sm:text-xl font-black text-white tracking-tight">
-                    أغاني التخرج
-                  </h3>
-                </div>
-
+            <div className="relative rounded-[24px] bg-gradient-to-b from-[#0B1A34]/98 via-[#071225]/99 to-[#050B18]/99 px-3.5 sm:px-6 py-3.5 sm:py-4 overflow-hidden transition-all duration-300">
+              {/* Top Row: Section Title "أغاني التخرج" with Open/Close Toggle */}
+              <div
+                className={`flex items-center justify-between gap-2 ${
+                  isMusicBoxOpen ? 'border-b border-[#D4AF37]/25 pb-2.5 mb-3' : ''
+                }`}
+              >
                 <button
                   type="button"
-                  onClick={() => setIsPlaylistOpen(true)}
-                  className="text-[11px] sm:text-xs font-extrabold text-[#E5C365] hover:text-white px-3 py-1 rounded-full bg-[#D4AF37]/15 border border-[#D4AF37]/40 transition-colors cursor-pointer"
+                  onClick={() => setIsMusicBoxOpen((prev) => !prev)}
+                  className="flex items-center gap-2 text-right cursor-pointer group"
+                  title={isMusicBoxOpen ? 'إغلاق خانة الموسيقى' : 'فتح خانة الموسيقى'}
                 >
-                  فتح المكتبة ({songs.length})
+                  <div className="w-8 h-8 rounded-full bg-[#0E1E3C] border border-[#D4AF37]/60 flex items-center justify-center text-[#E5C365] shadow-md group-hover:scale-105 transition-transform">
+                    <Music className={`w-4 h-4 ${isPlaying ? 'animate-pulse' : ''}`} />
+                  </div>
+                  <div>
+                    <h3 className="text-base sm:text-xl font-black text-white tracking-tight flex items-center gap-1.5">
+                      <span>أغاني التخرج</span>
+                      {!isMusicBoxOpen && currentSong && (
+                        <span className="text-xs font-bold text-[#E5C365] truncate max-w-[140px] sm:max-w-[220px]">
+                          • {currentSong.title}
+                        </span>
+                      )}
+                    </h3>
+                  </div>
                 </button>
-              </div>
 
-              {/* Middle Row: Studio Headphones (Right) + Song Info + Brushed Gold Controls + Treble Clef (Left) */}
-              <div className="flex items-center justify-between gap-2 sm:gap-4">
-                {/* Right Visual (RTL Start): Studio Headphones & Soundwave Illustration */}
-                <div
-                  onClick={() => setIsPlaylistOpen(true)}
-                  className="hidden xs:flex flex-col items-center justify-center shrink-0 cursor-pointer group"
-                  title="فتح مكتبة أغاني التخرج"
-                >
-                  <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-b from-[#13284C] to-[#081326] border border-[#D4AF37]/45 flex items-center justify-center shadow-lg">
-                    <svg
-                      viewBox="0 0 64 64"
-                      fill="none"
-                      className="w-10 h-10 sm:w-12 sm:h-12"
+                <div className="flex items-center gap-1.5 sm:gap-2">
+                  {/* When collapsed, show a quick Play/Pause mini button */}
+                  {!isMusicBoxOpen && (
+                    <button
+                      type="button"
+                      onClick={togglePlayPause}
+                      className="w-8 h-8 rounded-full luxury-gold-gradient text-[#050B16] flex items-center justify-center shadow-md hover:scale-105 transition-transform cursor-pointer"
+                      aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل الأغنية'}
                     >
-                      <path
-                        d="M14 34V30C14 19.5 22.1 11 32 11C41.9 11 50 19.5 50 30V34"
-                        stroke="url(#headphoneBand)"
-                        strokeWidth="4.5"
-                        strokeLinecap="round"
-                      />
-                      <rect
-                        x="9"
-                        y="31"
-                        width="9"
-                        height="18"
-                        rx="4.5"
-                        fill="url(#earCup)"
-                        stroke="#E5C365"
-                        strokeWidth="1.5"
-                      />
-                      <rect
-                        x="46"
-                        y="31"
-                        width="9"
-                        height="18"
-                        rx="4.5"
-                        fill="url(#earCup)"
-                        stroke="#E5C365"
-                        strokeWidth="1.5"
-                      />
-                      <path
-                        d="M25 40L28 34L32 45L36 32L39 40"
-                        stroke="#E5C365"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                      <defs>
-                        <linearGradient id="headphoneBand" x1="14" y1="11" x2="50" y2="34" gradientUnits="userSpaceOnUse">
-                          <stop offset="0%" stopColor="#F3DC8B" />
-                          <stop offset="50%" stopColor="#CBD5E1" />
-                          <stop offset="100%" stopColor="#D4AF37" />
-                        </linearGradient>
-                        <linearGradient id="earCup" x1="0" y1="31" x2="0" y2="49" gradientUnits="userSpaceOnUse">
-                          <stop offset="0%" stopColor="#E2E8F0" />
-                          <stop offset="100%" stopColor="#64748B" />
-                        </linearGradient>
-                      </defs>
-                    </svg>
-                  </div>
-                </div>
+                      {isPlaying ? (
+                        <Pause className="w-4 h-4 fill-current" />
+                      ) : (
+                        <Play className="w-4 h-4 fill-current ml-0.5" />
+                      )}
+                    </button>
+                  )}
 
-                {/* Center: Song Title & Subtitle (Clickable to open playlist) */}
-                <div
-                  onClick={() => setIsPlaylistOpen(true)}
-                  className="flex-1 min-w-0 text-right cursor-pointer px-1"
-                >
-                  <div className="text-sm sm:text-lg font-black text-white truncate hover:text-[#E5C365] transition-colors">
-                    {currentSong ? currentSong.title : 'مكتبة أغاني التخرج'}
-                  </div>
-                  <div className="text-[11px] sm:text-xs text-slate-300 truncate mt-0.5">
-                    {currentSong
-                      ? currentSong.artist || 'أغاني دفعة التمريض 2027'
-                      : 'اضغط هنا لاختيار أغنية ...'}
-                  </div>
-                </div>
-
-                {/* Left Side Controls (Prev, Metallic Gold Play/Pause Circle, Next) + Golden Treble Clef */}
-                <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0" dir="ltr">
                   <button
                     type="button"
-                    onClick={playPrevious}
-                    disabled={songs.length === 0}
-                    className="p-1.5 text-[#E5C365] hover:text-white disabled:opacity-40 transition-colors cursor-pointer"
-                    aria-label="الأغنية السابقة"
+                    onClick={() => setIsPlaylistOpen(true)}
+                    className="text-[11px] sm:text-xs font-extrabold text-[#E5C365] hover:text-white px-2.5 sm:px-3 py-1 rounded-full bg-[#D4AF37]/15 border border-[#D4AF37]/40 transition-colors cursor-pointer"
                   >
-                    <SkipBack className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
+                    المكتبة ({songs.length})
                   </button>
 
                   <button
                     type="button"
-                    onClick={togglePlayPause}
-                    className="w-11 h-11 sm:w-13 sm:h-13 rounded-full luxury-gold-gradient border border-[#FFF3C4]/80 shadow-[0_6px_20px_rgba(212,175,55,0.45)] flex items-center justify-center hover:scale-105 active:scale-95 transition-all cursor-pointer"
-                    aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل الأغنية'}
+                    onClick={() => setIsMusicBoxOpen((prev) => !prev)}
+                    className="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/15 border border-[#D4AF37]/40 text-[#E5C365] hover:text-white text-[11px] font-black flex items-center gap-1 transition-all cursor-pointer"
+                    aria-expanded={isMusicBoxOpen}
+                    aria-label={isMusicBoxOpen ? 'إغلاق خانة الموسيقى' : 'فتح خانة الموسيقى'}
                   >
-                    {isPlaying ? (
-                      <Pause className="w-5 h-5 sm:w-6 sm:h-6 text-[#050B16] fill-current" />
+                    <span>{isMusicBoxOpen ? 'إغلاق' : 'فتح'}</span>
+                    {isMusicBoxOpen ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
                     ) : (
-                      <Play className="w-5 h-5 sm:w-6 sm:h-6 text-[#050B16] fill-current ml-0.5" />
+                      <ChevronDown className="w-3.5 h-3.5" />
                     )}
                   </button>
-
-                  <button
-                    type="button"
-                    onClick={playNext}
-                    disabled={songs.length === 0}
-                    className="p-1.5 text-[#E5C365] hover:text-white disabled:opacity-40 transition-colors cursor-pointer"
-                    aria-label="الأغنية التالية"
-                  >
-                    <SkipForward className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
-                  </button>
-
-                  {/* Decorative Golden Treble Clef Emblem */}
-                  <div
-                    aria-hidden="true"
-                    className="hidden sm:flex items-center justify-center pl-1 text-3xl font-serif luxury-gold-text select-none"
-                  >
-                    𝄞
-                  </div>
                 </div>
               </div>
 
-              {/* Bottom Row: Progress Scrubber + 00:00 Timestamps + Golden Volume Button */}
-              <div className="flex items-center gap-2.5 sm:gap-3 mt-3.5 pt-2 border-t border-white/10" dir="ltr">
-                <span className="text-[11px] font-mono font-bold text-white w-9 text-left shrink-0">
-                  {formatSongDuration(currentTime)}
-                </span>
+              {/* Collapsible Body */}
+              {isMusicBoxOpen && (
+                <div className="animate-in fade-in duration-200">
+                  {/* Middle Row: Studio Headphones (Right) + Song Info + Brushed Gold Controls + Treble Clef (Left) */}
+                  <div className="flex items-center justify-between gap-2 sm:gap-4">
+                    {/* Right Visual (RTL Start): Studio Headphones & Soundwave Illustration */}
+                    <div
+                      onClick={() => setIsPlaylistOpen(true)}
+                      className="hidden xs:flex flex-col items-center justify-center shrink-0 cursor-pointer group"
+                      title="فتح مكتبة أغاني التخرج"
+                    >
+                      <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-b from-[#13284C] to-[#081326] border border-[#D4AF37]/45 flex items-center justify-center shadow-lg">
+                        <svg
+                          viewBox="0 0 64 64"
+                          fill="none"
+                          className="w-10 h-10 sm:w-12 sm:h-12"
+                        >
+                          <path
+                            d="M14 34V30C14 19.5 22.1 11 32 11C41.9 11 50 19.5 50 30V34"
+                            stroke="url(#headphoneBand)"
+                            strokeWidth="4.5"
+                            strokeLinecap="round"
+                          />
+                          <rect
+                            x="9"
+                            y="31"
+                            width="9"
+                            height="18"
+                            rx="4.5"
+                            fill="url(#earCup)"
+                            stroke="#E5C365"
+                            strokeWidth="1.5"
+                          />
+                          <rect
+                            x="46"
+                            y="31"
+                            width="9"
+                            height="18"
+                            rx="4.5"
+                            fill="url(#earCup)"
+                            stroke="#E5C365"
+                            strokeWidth="1.5"
+                          />
+                          <path
+                            d="M25 40L28 34L32 45L36 32L39 40"
+                            stroke="#E5C365"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          <defs>
+                            <linearGradient id="headphoneBand" x1="14" y1="11" x2="50" y2="34" gradientUnits="userSpaceOnUse">
+                              <stop offset="0%" stopColor="#F3DC8B" />
+                              <stop offset="50%" stopColor="#CBD5E1" />
+                              <stop offset="100%" stopColor="#D4AF37" />
+                            </linearGradient>
+                            <linearGradient id="earCup" x1="0" y1="31" x2="0" y2="49" gradientUnits="userSpaceOnUse">
+                              <stop offset="0%" stopColor="#E2E8F0" />
+                              <stop offset="100%" stopColor="#64748B" />
+                            </linearGradient>
+                          </defs>
+                        </svg>
+                      </div>
+                    </div>
 
-                <input
-                  type="range"
-                  min={0}
-                  max={effectiveDuration > 0 ? effectiveDuration : 100}
-                  step={1}
-                  value={Math.min(
-                    currentTime,
-                    effectiveDuration > 0 ? effectiveDuration : 100
-                  )}
-                  onChange={(e) => seekTo(Number(e.target.value))}
-                  aria-label="شريط تقدم الأغنية"
-                  className="flex-1 h-1.5 rounded-lg appearance-none bg-white/20 accent-[#D4AF37] cursor-pointer"
-                />
+                    {/* Center: Song Title & Subtitle (Clickable to open playlist) */}
+                    <div
+                      onClick={() => setIsPlaylistOpen(true)}
+                      className="flex-1 min-w-0 text-right cursor-pointer px-1"
+                    >
+                      <div className="text-sm sm:text-lg font-black text-white truncate hover:text-[#E5C365] transition-colors">
+                        {currentSong ? currentSong.title : 'مكتبة أغاني التخرج'}
+                      </div>
+                      <div className="text-[11px] sm:text-xs text-slate-300 truncate mt-0.5">
+                        {currentSong
+                          ? currentSong.artist || 'أغاني دفعة التمريض 2027'
+                          : 'اضغط هنا لاختيار أغنية ...'}
+                      </div>
+                    </div>
 
-                <span className="text-[11px] font-mono font-bold text-white w-9 text-right shrink-0">
-                  {formatSongDuration(effectiveDuration)}
-                </span>
+                    {/* Left Side Controls (Prev, Metallic Gold Play/Pause Circle, Next) + Golden Treble Clef */}
+                    <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0" dir="ltr">
+                      <button
+                        type="button"
+                        onClick={playPrevious}
+                        disabled={songs.length === 0}
+                        className="p-1.5 text-[#E5C365] hover:text-white disabled:opacity-40 transition-colors cursor-pointer"
+                        aria-label="الأغنية السابقة"
+                      >
+                        <SkipBack className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
+                      </button>
 
-                <button
-                  type="button"
-                  onClick={toggleMute}
-                  className="w-7 h-7 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37]/60 flex items-center justify-center text-[#E5C365] hover:text-white transition-colors cursor-pointer shrink-0"
-                  aria-label={isMuted ? 'إلغاء كتم الصوت' : 'كتم الصوت'}
-                >
-                  {isMuted || volume === 0 ? (
-                    <VolumeX className="w-3.5 h-3.5 text-rose-400" />
-                  ) : (
-                    <Volume2 className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              </div>
+                      <button
+                        type="button"
+                        onClick={togglePlayPause}
+                        className="w-11 h-11 sm:w-13 sm:h-13 rounded-full luxury-gold-gradient border border-[#FFF3C4]/80 shadow-[0_6px_20px_rgba(212,175,55,0.45)] flex items-center justify-center hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                        aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل الأغنية'}
+                      >
+                        {isPlaying ? (
+                          <Pause className="w-5 h-5 sm:w-6 sm:h-6 text-[#050B16] fill-current" />
+                        ) : (
+                          <Play className="w-5 h-5 sm:w-6 sm:h-6 text-[#050B16] fill-current ml-0.5" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={playNext}
+                        disabled={songs.length === 0}
+                        className="p-1.5 text-[#E5C365] hover:text-white disabled:opacity-40 transition-colors cursor-pointer"
+                        aria-label="الأغنية التالية"
+                      >
+                        <SkipForward className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
+                      </button>
+
+                      {/* Decorative Golden Treble Clef Emblem */}
+                      <div
+                        aria-hidden="true"
+                        className="hidden sm:flex items-center justify-center pl-1 text-3xl font-serif luxury-gold-text select-none"
+                      >
+                        𝄞
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Bottom Row: Progress Scrubber + 00:00 Timestamps + Golden Volume Button */}
+                  <div className="flex items-center gap-2.5 sm:gap-3 mt-3.5 pt-2 border-t border-white/10" dir="ltr">
+                    <span className="text-[11px] font-mono font-bold text-white w-9 text-left shrink-0">
+                      {formatSongDuration(currentTime)}
+                    </span>
+
+                    <input
+                      type="range"
+                      min={0}
+                      max={effectiveDuration > 0 ? effectiveDuration : 100}
+                      step={1}
+                      value={Math.min(
+                        currentTime,
+                        effectiveDuration > 0 ? effectiveDuration : 100
+                      )}
+                      onChange={(e) => seekTo(Number(e.target.value))}
+                      aria-label="شريط تقدم الأغنية"
+                      className="flex-1 h-1.5 rounded-lg appearance-none bg-white/20 accent-[#D4AF37] cursor-pointer"
+                    />
+
+                    <span className="text-[11px] font-mono font-bold text-white w-9 text-right shrink-0">
+                      {formatSongDuration(effectiveDuration)}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={toggleMute}
+                      className="w-7 h-7 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37]/60 flex items-center justify-center text-[#E5C365] hover:text-white transition-colors cursor-pointer shrink-0"
+                      aria-label={isMuted ? 'إلغاء كتم الصوت' : 'كتم الصوت'}
+                    >
+                      {isMuted || volume === 0 ? (
+                        <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+                      ) : (
+                        <Volume2 className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

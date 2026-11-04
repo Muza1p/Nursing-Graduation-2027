@@ -67,6 +67,7 @@ export const AudioPlayerBar: React.FC = () => {
   const [downloadFeedback, setDownloadFeedback] = useState<string | null>(null);
   const [playlistSearch, setPlaylistSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<SongCategory | 'all'>('all');
+  const [isWindowMinimized, setIsWindowMinimized] = useState(false);
 
   // Moderator Quick Actions state
   const [editingSongId, setEditingSongId] = useState<string | null>(null);
@@ -486,231 +487,282 @@ export const AudioPlayerBar: React.FC = () => {
         )}
 
         {/* =============================================================== */}
-        {/* MAIN PERSISTENT GLASS FLOATING MUSIC BAR ABOVE BOTTOM NAVIGATION */}
+        {/* MAIN PERSISTENT GLASS FLOATING MUSIC BAR (COLLAPSIBLE / OPENABLE) */}
         {/* =============================================================== */}
-        <div className="rounded-3xl bg-[#0B1320]/90 backdrop-blur-2xl border border-[#35D6C5]/40 shadow-[0_14px_44px_rgba(0,0,0,0.9),0_0_25px_rgba(53,214,197,0.16)] p-2.5 sm:p-3.5 space-y-2">
-          {/* Top Row: Track Artwork & Info, Controls, & Drawer Toggle */}
-          <div className="flex items-center justify-between gap-2 sm:gap-3">
-            {/* Song Cover & Metadata (Tapping opens the drawer) */}
-            <div
-              onClick={() => setIsPlaylistOpen((prev) => !prev)}
-              className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 cursor-pointer group"
-              title="اضغط لفتح قائمة الأغاني"
-            >
-              <div className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-tr from-[#142638] to-[#1C354A] border border-[#35D6C5]/40 flex items-center justify-center shrink-0 overflow-hidden shadow-md">
-                {currentSong?.coverUrl ? (
-                  <img
-                    src={currentSong.coverUrl}
-                    alt={currentSong.title}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <Music
-                    className={`w-4 h-4 sm:w-5 sm:h-5 text-[#35D6C5] ${
-                      isPlaying ? 'animate-pulse' : ''
-                    }`}
-                  />
-                )}
-              </div>
-
-              <div className="min-w-0 flex-1 text-right">
-                <div className="flex items-center gap-1.5">
-                  <h4 className="text-xs sm:text-sm font-black text-white truncate group-hover:text-[#35D6C5] transition-colors">
-                    {currentSong ? currentSong.title : 'مكتبة أغاني التخرج 2027'}
-                  </h4>
-                </div>
-                <p className="text-[10px] sm:text-xs text-[#A6F0DF] truncate">
-                  {currentSong
-                    ? `${currentSong.artist || 'اسم غير معروف'} • ${getSongCategoryLabel(
-                        currentSong.category
-                      )}`
-                    : songs.length > 0
-                    ? `اضغط هنا لاختيار أغنية (${songs.length} أغانٍ متاحة)`
-                    : 'اضغط لفتح قائمة الأغاني 🎵'}
-                </p>
-              </div>
-            </div>
-
-            {/* Playback Controls (Prev, Play/Pause, Next, Shuffle, Repeat) */}
-            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0" dir="ltr">
-              {/* Shuffle Button (Hidden on very small screens, visible on xs+) */}
-              <button
-                type="button"
-                onClick={toggleShuffle}
-                className={`hidden xs:inline-flex p-1.5 sm:p-2 rounded-xl transition-colors cursor-pointer ${
-                  isShuffle
-                    ? 'bg-[#35D6C5]/20 text-[#35D6C5] border border-[#35D6C5]/40'
-                    : 'text-slate-400 hover:text-white hover:bg-white/5'
-                }`}
-                title="التشغيل العشوائي"
-                aria-label="التشغيل العشوائي"
-              >
-                <Shuffle className="w-3.5 h-3.5" />
-              </button>
-
-              {/* Previous Track */}
-              <button
-                type="button"
-                onClick={playPrevious}
-                disabled={songs.length === 0}
-                className="p-1.5 sm:p-2 rounded-xl text-slate-200 hover:text-white hover:bg-white/10 disabled:opacity-40 transition-colors cursor-pointer"
-                title="الأغنية السابقة"
-                aria-label="الأغنية السابقة"
-              >
-                <SkipBack className="w-4 h-4" />
-              </button>
-
-              {/* Play / Pause Primary Action */}
+        {isWindowMinimized && !isPlaylistOpen ? (
+          <div className="flex justify-start">
+            <div className="inline-flex items-center gap-2 rounded-full bg-[#0B1320]/95 backdrop-blur-2xl border border-[#D4AF37]/60 shadow-[0_12px_36px_rgba(0,0,0,0.9),0_0_20px_rgba(212,175,55,0.2)] px-3 py-2">
               <button
                 type="button"
                 onClick={togglePlayPause}
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-gradient-to-r from-[#35D6C5] to-[#5CE1E6] text-[#0A0D12] shadow-lg shadow-[#35D6C5]/30 flex items-center justify-center hover:opacity-95 active:scale-95 transition-all cursor-pointer shrink-0"
-                title={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
-                aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
+                className="w-8 h-8 rounded-full bg-gradient-to-r from-[#35D6C5] to-[#5CE1E6] text-[#0A0D12] flex items-center justify-center shadow-md hover:scale-105 transition-transform cursor-pointer"
+                title={isPlaying ? 'إيقاف مؤقت' : 'تشغيل الموسيقى'}
+                aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل الموسيقى'}
               >
                 {isPlaying ? (
-                  <Pause className="w-4 h-4 sm:w-5 sm:h-5" />
+                  <Pause className="w-4 h-4" />
                 ) : (
-                  <Play className="w-4 h-4 sm:w-5 sm:h-5 ml-0.5" />
+                  <Play className="w-4 h-4 ml-0.5" />
                 )}
               </button>
 
-              {/* Next Track */}
               <button
                 type="button"
-                onClick={playNext}
-                disabled={songs.length === 0}
-                className="p-1.5 sm:p-2 rounded-xl text-slate-200 hover:text-white hover:bg-white/10 disabled:opacity-40 transition-colors cursor-pointer"
-                title="الأغنية التالية"
-                aria-label="الأغنية التالية"
+                onClick={() => setIsWindowMinimized(false)}
+                className="flex items-center gap-1.5 text-xs font-black text-white hover:text-[#E5C365] transition-colors cursor-pointer pr-1 pl-2"
+                title="فتح نافذة الموسيقى"
               >
-                <SkipForward className="w-4 h-4" />
-              </button>
-
-              {/* Repeat Button (Hidden on very small screens) */}
-              <button
-                type="button"
-                onClick={cycleRepeatMode}
-                className={`hidden xs:inline-flex p-1.5 sm:p-2 rounded-xl transition-colors cursor-pointer ${
-                  repeatMode !== 'off'
-                    ? 'bg-[#35D6C5]/20 text-[#35D6C5] border border-[#35D6C5]/40'
-                    : 'text-slate-400 hover:text-white hover:bg-white/5'
-                }`}
-                title={
-                  repeatMode === 'one'
-                    ? 'تكرار الأغنية الحالية'
-                    : repeatMode === 'all'
-                    ? 'تكرار القائمة بالكامل'
-                    : 'تفعيل التكرار'
-                }
-                aria-label="وضع التكرار"
-              >
-                {repeatMode === 'one' ? (
-                  <Repeat1 className="w-3.5 h-3.5" />
-                ) : (
-                  <Repeat className="w-3.5 h-3.5" />
-                )}
-              </button>
-            </div>
-
-            {/* Right-side Playlist Drawer Toggle & Download */}
-            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-              {currentSong?.allowDownload && (
-                <button
-                  type="button"
-                  onClick={handleDownloadCurrent}
-                  className="p-1.5 sm:p-2 rounded-xl bg-white/5 hover:bg-[#35D6C5]/20 text-[#35D6C5] border border-white/10 transition-colors cursor-pointer"
-                  title="تنزيل الأغنية"
-                  aria-label="تنزيل الأغنية"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                </button>
-              )}
-
-              {/* Playlist Drawer Button with Song Count */}
-              <button
-                type="button"
-                onClick={() => setIsPlaylistOpen((prev) => !prev)}
-                className={`px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs font-bold flex items-center gap-1 border transition-all cursor-pointer ${
-                  isPlaylistOpen
-                    ? 'bg-[#35D6C5] text-[#0A0D12] border-[#35D6C5] font-black'
-                    : 'bg-white/5 hover:bg-white/10 text-white border-white/10'
-                }`}
-                title="فتح أو إغلاق قائمة الأغاني"
-                aria-label="قائمة الأغاني"
-              >
-                <ListMusic className="w-3.5 h-3.5 text-current" />
-                <span className="hidden sm:inline">الأغاني</span>
-                {songs.length > 0 && (
-                  <span
-                    className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono ${
-                      isPlaylistOpen
-                        ? 'bg-[#0A0D12] text-[#35D6C5]'
-                        : 'bg-[#35D6C5]/20 text-[#35D6C5]'
-                    }`}
-                  >
-                    {songs.length}
-                  </span>
-                )}
-                {isPlaylistOpen ? (
-                  <ChevronDown className="w-3 h-3" />
-                ) : (
+                <Music className={`w-3.5 h-3.5 text-[#E5C365] ${isPlaying ? 'animate-pulse' : ''}`} />
+                <span className="truncate max-w-[140px] sm:max-w-[200px]">
+                  {currentSong ? currentSong.title : 'نافذة الموسيقى'}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37]/50 text-[#E5C365] text-[10px] font-black flex items-center gap-0.5">
+                  <span>فتح</span>
                   <ChevronUp className="w-3 h-3" />
-                )}
+                </span>
               </button>
             </div>
           </div>
-
-          {/* Bottom Row: Interactive Scrubber + Timestamps + Volume */}
-          <div className="flex items-center gap-2 sm:gap-3 pt-0.5" dir="ltr">
-            <span className="text-[10px] font-mono text-slate-300 w-8 sm:w-9 text-right shrink-0">
-              {formatSongDuration(currentTime)}
-            </span>
-
-            <input
-              type="range"
-              min={0}
-              max={effectiveDuration > 0 ? effectiveDuration : 100}
-              step={1}
-              value={Math.min(currentTime, effectiveDuration > 0 ? effectiveDuration : 100)}
-              onChange={(e) => seekTo(Number(e.target.value))}
-              aria-label="شريط تقدم الأغنية"
-              className="flex-1 h-1.5 rounded-lg appearance-none bg-white/15 accent-[#35D6C5] cursor-pointer"
-            />
-
-            <span className="text-[10px] font-mono text-slate-400 w-8 sm:w-9 shrink-0">
-              {formatSongDuration(effectiveDuration)}
-            </span>
-
-            {/* Volume Control */}
-            <div className="flex items-center gap-1.5 pl-1 border-l border-white/10 shrink-0">
-              <button
-                type="button"
-                onClick={toggleMute}
-                className="p-1 text-slate-300 hover:text-[#35D6C5] transition-colors cursor-pointer"
-                title={isMuted ? 'إلغاء كتم الصوت' : 'كتم الصوت'}
-                aria-label={isMuted ? 'إلغاء كتم الصوت' : 'كتم الصوت'}
+        ) : (
+          <div className="rounded-3xl bg-[#0B1320]/90 backdrop-blur-2xl border border-[#35D6C5]/40 shadow-[0_14px_44px_rgba(0,0,0,0.9),0_0_25px_rgba(53,214,197,0.16)] p-2.5 sm:p-3.5 space-y-2">
+            {/* Top Row: Track Artwork & Info, Controls, & Drawer Toggle */}
+            <div className="flex items-center justify-between gap-2 sm:gap-3">
+              {/* Song Cover & Metadata (Tapping opens the drawer) */}
+              <div
+                onClick={() => setIsPlaylistOpen((prev) => !prev)}
+                className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 cursor-pointer group"
+                title="اضغط لفتح قائمة الأغاني"
               >
-                {isMuted || volume === 0 ? (
-                  <VolumeX className="w-3.5 h-3.5 text-red-400" />
-                ) : (
-                  <Volume2 className="w-3.5 h-3.5 text-[#35D6C5]" />
+                <div className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-tr from-[#142638] to-[#1C354A] border border-[#35D6C5]/40 flex items-center justify-center shrink-0 overflow-hidden shadow-md">
+                  {currentSong?.coverUrl ? (
+                    <img
+                      src={currentSong.coverUrl}
+                      alt={currentSong.title}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Music
+                      className={`w-4 h-4 sm:w-5 sm:h-5 text-[#35D6C5] ${
+                        isPlaying ? 'animate-pulse' : ''
+                      }`}
+                    />
+                  )}
+                </div>
+
+                <div className="min-w-0 flex-1 text-right">
+                  <div className="flex items-center gap-1.5">
+                    <h4 className="text-xs sm:text-sm font-black text-white truncate group-hover:text-[#35D6C5] transition-colors">
+                      {currentSong ? currentSong.title : 'مكتبة أغاني التخرج 2027'}
+                    </h4>
+                  </div>
+                  <p className="text-[10px] sm:text-xs text-[#A6F0DF] truncate">
+                    {currentSong
+                      ? `${currentSong.artist || 'اسم غير معروف'} • ${getSongCategoryLabel(
+                          currentSong.category
+                        )}`
+                      : songs.length > 0
+                      ? `اضغط هنا لاختيار أغنية (${songs.length} أغانٍ متاحة)`
+                      : 'اضغط لفتح قائمة الأغاني 🎵'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Playback Controls (Prev, Play/Pause, Next, Shuffle, Repeat) */}
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0" dir="ltr">
+                {/* Shuffle Button (Hidden on very small screens, visible on xs+) */}
+                <button
+                  type="button"
+                  onClick={toggleShuffle}
+                  className={`hidden xs:inline-flex p-1.5 sm:p-2 rounded-xl transition-colors cursor-pointer ${
+                    isShuffle
+                      ? 'bg-[#35D6C5]/20 text-[#35D6C5] border border-[#35D6C5]/40'
+                      : 'text-slate-400 hover:text-white hover:bg-white/5'
+                  }`}
+                  title="التشغيل العشوائي"
+                  aria-label="التشغيل العشوائي"
+                >
+                  <Shuffle className="w-3.5 h-3.5" />
+                </button>
+
+                {/* Previous Track */}
+                <button
+                  type="button"
+                  onClick={playPrevious}
+                  disabled={songs.length === 0}
+                  className="p-1.5 sm:p-2 rounded-xl text-slate-200 hover:text-white hover:bg-white/10 disabled:opacity-40 transition-colors cursor-pointer"
+                  title="الأغنية السابقة"
+                  aria-label="الأغنية السابقة"
+                >
+                  <SkipBack className="w-4 h-4" />
+                </button>
+
+                {/* Play / Pause Primary Action */}
+                <button
+                  type="button"
+                  onClick={togglePlayPause}
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-gradient-to-r from-[#35D6C5] to-[#5CE1E6] text-[#0A0D12] shadow-lg shadow-[#35D6C5]/30 flex items-center justify-center hover:opacity-95 active:scale-95 transition-all cursor-pointer shrink-0"
+                  title={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
+                  aria-label={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
+                >
+                  {isPlaying ? (
+                    <Pause className="w-4 h-4 sm:w-5 sm:h-5" />
+                  ) : (
+                    <Play className="w-4 h-4 sm:w-5 sm:h-5 ml-0.5" />
+                  )}
+                </button>
+
+                {/* Next Track */}
+                <button
+                  type="button"
+                  onClick={playNext}
+                  disabled={songs.length === 0}
+                  className="p-1.5 sm:p-2 rounded-xl text-slate-200 hover:text-white hover:bg-white/10 disabled:opacity-40 transition-colors cursor-pointer"
+                  title="الأغنية التالية"
+                  aria-label="الأغنية التالية"
+                >
+                  <SkipForward className="w-4 h-4" />
+                </button>
+
+                {/* Repeat Button (Hidden on very small screens) */}
+                <button
+                  type="button"
+                  onClick={cycleRepeatMode}
+                  className={`hidden xs:inline-flex p-1.5 sm:p-2 rounded-xl transition-colors cursor-pointer ${
+                    repeatMode !== 'off'
+                      ? 'bg-[#35D6C5]/20 text-[#35D6C5] border border-[#35D6C5]/40'
+                      : 'text-slate-400 hover:text-white hover:bg-white/5'
+                  }`}
+                  title={
+                    repeatMode === 'one'
+                      ? 'تكرار الأغنية الحالية'
+                      : repeatMode === 'all'
+                      ? 'تكرار القائمة بالكامل'
+                      : 'تفعيل التكرار'
+                  }
+                  aria-label="وضع التكرار"
+                >
+                  {repeatMode === 'one' ? (
+                    <Repeat1 className="w-3.5 h-3.5" />
+                  ) : (
+                    <Repeat className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+
+              {/* Right-side Playlist Drawer Toggle, Download & Close/Minimize Window */}
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                {currentSong?.allowDownload && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadCurrent}
+                    className="p-1.5 sm:p-2 rounded-xl bg-white/5 hover:bg-[#35D6C5]/20 text-[#35D6C5] border border-white/10 transition-colors cursor-pointer"
+                    title="تنزيل الأغنية"
+                    aria-label="تنزيل الأغنية"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                  </button>
                 )}
-              </button>
+
+                {/* Playlist Drawer Button with Song Count */}
+                <button
+                  type="button"
+                  onClick={() => setIsPlaylistOpen((prev) => !prev)}
+                  className={`px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs font-bold flex items-center gap-1 border transition-all cursor-pointer ${
+                    isPlaylistOpen
+                      ? 'bg-[#35D6C5] text-[#0A0D12] border-[#35D6C5] font-black'
+                      : 'bg-white/5 hover:bg-white/10 text-white border-white/10'
+                  }`}
+                  title="فتح أو إغلاق قائمة الأغاني"
+                  aria-label="قائمة الأغاني"
+                >
+                  <ListMusic className="w-3.5 h-3.5 text-current" />
+                  <span className="hidden sm:inline">الأغاني</span>
+                  {songs.length > 0 && (
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono ${
+                        isPlaylistOpen
+                          ? 'bg-[#0A0D12] text-[#35D6C5]'
+                          : 'bg-[#35D6C5]/20 text-[#35D6C5]'
+                      }`}
+                    >
+                      {songs.length}
+                    </span>
+                  )}
+                  {isPlaylistOpen ? (
+                    <ChevronDown className="w-3 h-3" />
+                  ) : (
+                    <ChevronUp className="w-3 h-3" />
+                  )}
+                </button>
+
+                {/* Close / Minimize Floating Music Window Button */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsPlaylistOpen(false);
+                    setIsWindowMinimized(true);
+                  }}
+                  className="px-2 py-1.5 sm:py-2 rounded-xl bg-white/5 hover:bg-rose-500/20 text-slate-300 hover:text-rose-200 border border-white/10 text-[11px] font-black flex items-center gap-1 transition-colors cursor-pointer"
+                  title="إغلاق / تصغير نافذة الموسيقى"
+                  aria-label="إغلاق نافذة الموسيقى"
+                >
+                  <span className="hidden sm:inline">إغلاق</span>
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Bottom Row: Interactive Scrubber + Timestamps + Volume */}
+            <div className="flex items-center gap-2 sm:gap-3 pt-0.5" dir="ltr">
+              <span className="text-[10px] font-mono text-slate-300 w-8 sm:w-9 text-right shrink-0">
+                {formatSongDuration(currentTime)}
+              </span>
 
               <input
                 type="range"
                 min={0}
-                max={1}
-                step={0.05}
-                value={isMuted ? 0 : volume}
-                onChange={(e) => setVolume(Number(e.target.value))}
-                aria-label="مستوى الصوت"
-                className="hidden md:block w-14 lg:w-18 h-1.5 rounded-lg appearance-none bg-white/15 accent-[#35D6C5] cursor-pointer"
+                max={effectiveDuration > 0 ? effectiveDuration : 100}
+                step={1}
+                value={Math.min(currentTime, effectiveDuration > 0 ? effectiveDuration : 100)}
+                onChange={(e) => seekTo(Number(e.target.value))}
+                aria-label="شريط تقدم الأغنية"
+                className="flex-1 h-1.5 rounded-lg appearance-none bg-white/15 accent-[#35D6C5] cursor-pointer"
               />
+
+              <span className="text-[10px] font-mono text-slate-400 w-8 sm:w-9 shrink-0">
+                {formatSongDuration(effectiveDuration)}
+              </span>
+
+              {/* Volume Control */}
+              <div className="flex items-center gap-1.5 pl-1 border-l border-white/10 shrink-0">
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  className="p-1 text-slate-300 hover:text-[#35D6C5] transition-colors cursor-pointer"
+                  title={isMuted ? 'إلغاء كتم الصوت' : 'كتم الصوت'}
+                  aria-label={isMuted ? 'إلغاء كتم الصوت' : 'كتم الصوت'}
+                >
+                  {isMuted || volume === 0 ? (
+                    <VolumeX className="w-3.5 h-3.5 text-red-400" />
+                  ) : (
+                    <Volume2 className="w-3.5 h-3.5 text-[#35D6C5]" />
+                  )}
+                </button>
+
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={isMuted ? 0 : volume}
+                  onChange={(e) => setVolume(Number(e.target.value))}
+                  aria-label="مستوى الصوت"
+                  className="hidden md:block w-14 lg:w-18 h-1.5 rounded-lg appearance-none bg-white/15 accent-[#35D6C5] cursor-pointer"
+                />
+              </div>
             </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );
