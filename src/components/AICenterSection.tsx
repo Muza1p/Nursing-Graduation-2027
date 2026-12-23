@@ -1,3 +1,4 @@
+import {loadHistoricalImport} from '../services/rosterClient';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Bot,
@@ -999,7 +1000,7 @@ export const AICenterSection: React.FC = () => {
                 </h3>
                 <p className="text-xs text-[#929BAA]">
                   الصق قائمة الطلاب (مثال:{' '}
-                  <code className="text-amber-300">محمد باقر حسن - 35000</code>{' '}
+                  <code className="text-amber-300">الاسم الثلاثي - 35000</code>
                   أو{' '}
                   <code className="text-amber-300">
                     حسن سلام زيدان - 30000 - بدون كروة
@@ -1011,7 +1012,7 @@ export const AICenterSection: React.FC = () => {
 
               <div className="flex items-center gap-2 shrink-0">
                 <button
-                  onClick={() => setImportRawText(INITIAL_6_BULK_IMPORT_TEXT)}
+                  onClick={async() => {try{setImportRawText((await loadHistoricalImport()).initial)}catch{alert('فتح البيانات القديمة متاح للمدير عند الاتصال بالخادم.')}}}
                   className="px-3 py-2 rounded-xl bg-[#142638] hover:bg-[#1b334b] text-xs font-bold text-[#E8EEF2] cursor-pointer"
                 >
                   تحميل نموذج الـ 6 طلاب
@@ -1028,7 +1029,7 @@ export const AICenterSection: React.FC = () => {
                   rows={5}
                   value={importRawText}
                   onChange={(e) => setImportRawText(e.target.value)}
-                  placeholder="مثال:&#10;محمد باقر حسن - 35000&#10;حسن سلام زيدان - 30000 - بدون كروة"
+                  placeholder="الاسم الثلاثي - المبلغ - الملاحظة"
                   className="w-full rounded-2xl bg-[#0A0D12] border border-white/15 p-4 text-xs sm:text-sm text-white font-mono focus:outline-none focus:border-amber-400"
                 />
               </div>

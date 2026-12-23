@@ -821,7 +821,7 @@ export const ScrubStudentManagementSection: React.FC = () => {
                         type: 'success',
                         text: `اكتمل فحص ومطابقة قائمة الـ 46 طالباً: المضافة حديثاً (${rep.newlyAddedNames.length})، الموجودة مسبقاً (${rep.alreadyExistingNames.length})، المكررة الممنوعة (${rep.preventedDuplicates.length})، المتشابهة للمراجعة (${rep.similarNamesForManualReview.length})، الفاشلة (${rep.failedNames.length}).`,
                       });
-                    } finally {
+                    } catch {setFeedbackBanner({type:'error',text:'تحتاج حساب المدير واتصالاً بالخادم لفتح السجلات القديمة.'})} finally {
                       setIsRunning46Audit(false);
                     }
                   }}
@@ -1237,7 +1237,7 @@ export const ScrubStudentManagementSection: React.FC = () => {
                 تقرير مطابقة قائمة الأسماء المرسلة (46 اسماً) مع قاعدة البيانات الحالية
               </h3>
               <p className="text-xs text-slate-400">
-                تم فحص جميع الأسماء مع تجاهل المسافات الزائدة والتشكيل، معالجة التصاق الكلمات («سؤددوليد»)، الاحتفاظ بالأرقام («عباس محمد شيال ١») والأسماء الثنائية دون اختلاق اسم ثالث، ومنع تكرار «عباس خضير» أو أي سجل موجود مسبقاً دون المساس بأي أرصدة مالية.
+                تجاهل الفحص المسافات الزائدة والتشكيل واحتفظ بالأسماء الأصلية. راجع الأسماء المتشابهة قبل الاعتماد.
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -1246,7 +1246,7 @@ export const ScrubStudentManagementSection: React.FC = () => {
                   setIsRunning46Audit(true);
                   try {
                     await runReconcile46SubmittedNames();
-                  } finally {
+                  } catch {setFeedbackBanner({type:'error',text:'تحتاج حساب المدير واتصالاً بالخادم لفتح السجلات القديمة.'})} finally {
                     setIsRunning46Audit(false);
                   }
                 }}
@@ -1274,7 +1274,7 @@ export const ScrubStudentManagementSection: React.FC = () => {
                 {reconciliation46Report.totalUniqueInList}
               </span>
               <span className="text-[10px] text-slate-400 block">
-                ({reconciliation46Report.rawListCount} شاملة تكرار عباس خضير)
+                ({reconciliation46Report.rawListCount} قبل إزالة التكرار)
               </span>
             </div>
 
@@ -1334,7 +1334,7 @@ export const ScrubStudentManagementSection: React.FC = () => {
                 {reconciliation46Report.preventedDuplicates.length}
               </span>
               <span className="text-[10px] text-indigo-200/80 block">
-                شاملة منع تكرار «عباس خضير»
+                الأسماء المكررة المستبعدة
               </span>
             </button>
 
@@ -1775,7 +1775,8 @@ export const ScrubStudentManagementSection: React.FC = () => {
               )}
               <button
                 onClick={async () => {
-                  const rep = await importOfficial46List();
+                  const rep = await importOfficial46List().catch(()=>null);
+                  if(!rep){setIsImporting(false);setFeedbackBanner({type:'error',text:'تحتاج حساب المدير واتصالاً بالخادم لاستيراد السجلات.'});return}
                   setFeedbackBanner({
                     type: 'success',
                     text: `تم فحص واستيراد القائمة الرسمية (${rep.importedCount} جديد، إجمالي النشطين: ${rep.totalActiveStudents}).`,
@@ -4155,7 +4156,8 @@ export const ScrubStudentManagementSection: React.FC = () => {
                 disabled={isImporting}
                 onClick={async () => {
                   setIsImporting(true);
-                  const rep = await importOfficial46List();
+                  const rep = await importOfficial46List().catch(()=>null);
+                  if(!rep){setIsImporting(false);setFeedbackBanner({type:'error',text:'تحتاج حساب المدير واتصالاً بالخادم لاستيراد السجلات.'});return}
                   setIsImporting(false);
                   setLastImportReport(rep);
                 }}

@@ -1,4 +1,4 @@
-import {OFFICIAL_244_ROSTER} from '../services/officialRosterData';
+import {lookupRoster} from '../services/rosterClient';
 import {balance} from '../platform/ledger';
 import {approveOnce} from '../platform/transaction';
 import React, {
@@ -464,6 +464,7 @@ interface AppContextType {
   financialLinkRequests: FinancialLinkRequest[];
   submitFinancialLinkRequest: (params: {
     targetScrubStudentId: string;
+    searchName:string;
     phone?: string;
     institutionalStudentId?: string;
     note?: string;
@@ -995,11 +996,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     []
   );
 
-  // Read-only name directory for linking. Never synthesize a financial transaction at startup.
-  const directory=React.useMemo<ScrubStudent[]>(()=>OFFICIAL_244_ROSTER.map(row=>({
-    fullName:row.fullName,section:row.section,totalFeeIQD:row.totalFeeIQD,preferredTitle:row.preferredTitle,id:'scrub-stu-2027-'+String(row.globalNumber).padStart(3,'0'),studentNumber:row.globalNumber,normalizedName:normalizeArabicName(row.fullName),
-    verifiedPaidIQD:0,pendingPaidIQD:0,remainingBalanceIQD:row.totalFeeIQD,paymentStatus:'unpaid',status:'active',isLinkedToAccount:false,createdAt:''
-  })),[]);
   // Test connection and load cloud eventConfig on mount without overriding fixed countdown defaults
   useEffect(() => {
     testFirestoreConnection();
@@ -1325,10 +1321,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const visibleRoster=React.useMemo(()=>{
     if(!firebaseUser)return [];
     if(canManageFinances)return scrubStudents;
-    const records=new Map(directory.map(s=>[s.id,s]));
-    for(const s of linked?.students||[])if(s.linkedUserId===firebaseUser.uid&&s.isLinkedToAccount)records.set(s.id,s);
-    return [...records.values()];
-  },[directory,scrubStudents,linked,canManageFinances,firebaseUser?.uid]);
+    return (linked?.students||[]).filter(s=>s.linkedUserId===firebaseUser.uid&&s.isLinkedToAccount);
+  },[scrubStudents,linked,canManageFinances,firebaseUser?.uid]);
 
   // Sync state changes with LocalStorage
   useEffect(() => {
@@ -4480,25 +4474,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Sync financial link requests and saved studio designs from Firestore when user logs in
   useEffect(() => {
     if (!auth.currentUser) return;
-    getDocs(canManageFinances?collection(db, 'financial_link_requests'):query(collection(db,'financial_link_requests'),where('userId','==',auth.currentUser.uid)))
-      .then((snap) => {
-        const list: FinancialLinkRequest[] = [];
-        snap.forEach((d) => list.push(d.data() as FinancialLinkRequest));
-        if (list.length > 0) {
-          list.sort((a, b) => b.requestedAt.localeCompare(a.requestedAt));
-          setFinancialLinkRequests((prev) => {
-            const mergedMap = new Map<string, FinancialLinkRequest>();
-            prev.forEach((r) => mergedMap.set(r.id, r));
-            list.forEach((r) => mergedMap.set(r.id, r));
-            return Array.from(mergedMap.values()).sort((a, b) =>
-              b.requestedAt.localeCompare(a.requestedAt)
-            );
-          });
-        }
-      })
-      .catch(() => {
-        // Ignore offline/permission read fallback
-      });
+    const uid=auth.currentUser.uid;
+    const records=collection(db,'financial_link_requests');
+    const off=onSnapshot(canManageFinances?records:query(records,where('userId','==',uid)),snap=>{
+      if(auth.currentUser?.uid!==uid||snap.metadata.fromCache)return;
+      setFinancialLinkRequests(snap.docs.map(d=>({...d.data(),id:d.id} as FinancialLinkRequest))
+        .sort((a,b)=>String(b.requestedAt).localeCompare(String(a.requestedAt))));
+    },()=>setFinancialLinkRequests([]));
 
     getDocs(query(collection(db,'saved_designs'),where('userId','==',auth.currentUser.uid)))
       .then((snap) => {
@@ -4521,6 +4503,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       })
       .catch(() => {});
+    return off;
   }, [firebaseUser?.uid,canManageFinances]);
 
   // =========================================================================
@@ -4528,6 +4511,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // =========================================================================
   const submitFinancialLinkRequest = async (params: {
     targetScrubStudentId: string;
+    searchName:string;
     phone?: string;
     institutionalStudentId?: string;
     note?: string;
@@ -4541,7 +4525,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     // Check if user is already linked to an active student record
-    const existingLink = scrubStudents.find(
+    const existingLink = visibleRoster.find(
       (s) =>
         s.status === 'active' &&
         s.isLinkedToAccount &&
@@ -4554,23 +4538,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
     }
 
-    const targetStu = visibleRoster.find(
-      (s) => s.id === params.targetScrubStudentId && s.status === 'active'
-    );
-    if (!targetStu) {
-      return {
-        success: false,
-        message: 'السجل المالي المختار غير موجود في القائمة المعتمدة.',
-      };
-    }
-
-    if (targetStu.isLinkedToAccount && targetStu.linkedUserId !== uid) {
-      return {
-        success: false,
-        message:
-          'هذا السجل المالي مرتبط بالفعل بحساب طالب آخر موثق ولا يمكن المطالبة به.',
-      };
-    }
+    const matches=await lookupRoster(params.searchName).catch(()=>[]);
+    const targetStu=matches.find(s=>s.id===params.targetScrubStudentId);
+    if(!targetStu)return {success:false,message:'تعذّر التحقق من الاسم في السجل الرسمي. أعد البحث.'};
 
     // Prevent duplicate pending requests from the same user
     const existingPending = financialLinkRequests.find(

@@ -12,7 +12,7 @@ export const handler = (event: any, context: any) => {
     /^\/\.netlify\/functions\/studio\//,
     '/api/',
   );
-  if (!/^\/api\/(ai-studio|receipts)\//.test(path))
+  if (!/^\/api\/(ai-studio|receipts|roster)\//.test(path))
     return { statusCode: 404, body: '' };
   return invoke({ ...event, path }, context);
 };

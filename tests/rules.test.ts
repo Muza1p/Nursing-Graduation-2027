@@ -9,6 +9,10 @@ import {
 import {
   doc,
   getDoc,
+  getDocs,
+  query,
+  collection,
+  where,
   setDoc,
   writeBatch,
   type Firestore,
@@ -69,6 +73,15 @@ test('private accounts, reviewed roles, atomic submission and simultaneous revie
       }),
     );
     await assertSucceeds(getDoc(account(student)));
+    await assertSucceeds(
+      getDocs(
+        query(
+          collection(student, 'scrub_students'),
+          where('linkedUserId', '==', 'student'),
+        ),
+      ),
+    );
+    await assertFails(getDocs(collection(student, 'scrub_students')));
     const pending = {
       id: 'r',
       studentId: 'a',

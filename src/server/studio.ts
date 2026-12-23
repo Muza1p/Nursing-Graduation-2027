@@ -1,3 +1,6 @@
+import {historicalImport} from './legacyRoster';
+import {OFFICIAL_244_ROSTER} from '../services/officialRosterData';
+import {normalizeArabicName} from '../platform/names';
 import type {Express} from 'express';
 import { GoogleGenAI, Type } from '@google/genai';
 function createGeminiClient(): GoogleGenAI | null {
@@ -16,6 +19,18 @@ function createGeminiClient(): GoogleGenAI | null {
 }
 
 export function registerStudio(app:Express){
+  app.post('/api/roster/import',(req,res)=>{
+    if(req.body.isSuperAdmin!==true){res.sendStatus(403);return}
+    res.json(historicalImport());
+  });
+  app.post('/api/roster/search',(req,res)=>{
+    const q=normalizeArabicName(String(req.body.query||'').slice(0,120));
+    if(q.length<4||q.split(' ').length<2){res.json([]);return}
+    res.json(OFFICIAL_244_ROSTER.filter(s=>normalizeArabicName(s.fullName).startsWith(q)).slice(0,5).map(s=>({
+      id:'scrub-stu-2027-'+String(s.globalNumber).padStart(3,'0'),studentNumber:s.globalNumber,fullName:s.fullName,section:s.section
+    })));
+  });
+
   // =========================================================================
   // API 1: Server-Side AI Receipt Analysis via @google/genai (Requirement 6)
   // =========================================================================

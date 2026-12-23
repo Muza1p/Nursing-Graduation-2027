@@ -1764,7 +1764,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                   type="text"
                   value={inviteDisplayName}
                   onChange={(e) => setInviteDisplayName(e.target.value)}
-                  placeholder="مثال: المشرف محمد باقر..."
+                  placeholder="الاسم الثلاثي"
                   className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-[#FFFFFF] text-[#172033] placeholder:text-[#737B8C] font-bold"
                 />
               </div>

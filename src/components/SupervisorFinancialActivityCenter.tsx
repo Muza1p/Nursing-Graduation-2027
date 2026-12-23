@@ -1546,7 +1546,7 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
                 rows={5}
                 value={bulkRawText}
                 onChange={(e) => setBulkRawText(e.target.value)}
-                placeholder={`مثال:\nمحمد باقر حسن — 10000\nعلي أكبر حسين عبيد — 5000\nمريم صباح — 2000`}
+                placeholder="الاسم الثلاثي — المبلغ"
                 className="w-full p-3 rounded-xl border border-slate-300 bg-[#FFFFFF] text-[#172033] placeholder:text-[#737B8C] font-bold leading-relaxed"
               />
             </div>

@@ -1,3 +1,4 @@
+import {loadHistoricalImport} from '../services/rosterClient';
 import React, { useState, useMemo } from 'react';
 import {
   FileSpreadsheet,
@@ -79,7 +80,10 @@ export const SmartBulkStudentImportSection: React.FC = () => {
     });
   };
 
-  const handleLoadInitial6List = () => {
+  const handleLoadInitial6List = async() => {
+    const data=await loadHistoricalImport().catch(()=>null);
+    if(!data){setBannerMessage({type:'error',text:'فتح البيانات القديمة متاح للمدير عند الاتصال بالخادم.'});return}
+    const INITIAL_6_BULK_IMPORT_TEXT=data.initial;
     setRawText(INITIAL_6_BULK_IMPORT_TEXT);
     const result = parseSmartBulkStudentsText({
       rawText: INITIAL_6_BULK_IMPORT_TEXT,
@@ -337,7 +341,7 @@ export const SmartBulkStudentImportSection: React.FC = () => {
           value={rawText}
           onChange={(e) => setRawText(e.target.value)}
           rows={7}
-          placeholder={`مثال:\nمحمد باقر حسن - 35000\nعلي أكبر حسين عبيد - 35000\nمريم صباح - 35000\nعلي قاسم عادل عبود - 35000\nحسن سلام زيدان - 30000 - بدون كروة\nيارا محمد علاوي - 35000`}
+          placeholder="الاسم الثلاثي - المبلغ - الملاحظة"
           className="w-full p-4 rounded-xl border border-slate-300 bg-slate-50/70 focus:bg-white text-slate-900 font-bold text-sm leading-relaxed focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none"
           dir="rtl"
         />
