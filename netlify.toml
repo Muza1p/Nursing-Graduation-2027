@@ -6,6 +6,9 @@
 [[headers]]
   for = "/*"
   [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Frame-Options = "SAMEORIGIN"
     Cross-Origin-Opener-Policy = "same-origin-allow-popups"
 
 [[headers]]
@@ -26,6 +29,16 @@
 [[redirects]]
   from = "/api/ai-center/*"
   to = "/.netlify/functions/ai-center/:splat"
+  status = 200
+
+[[redirects]]
+  from = "/api/ai-studio/*"
+  to = "/.netlify/functions/studio/ai-studio/:splat"
+  status = 200
+
+[[redirects]]
+  from = "/api/receipts/*"
+  to = "/.netlify/functions/studio/receipts/:splat"
   status = 200
 
 [[redirects]]

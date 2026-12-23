@@ -1,3 +1,4 @@
+import {authorize} from '../../src/server/access';
 import {
   getAICenterHealthAndStatus,
   normalizeBackendRole,
@@ -22,7 +23,10 @@ export const handler = async (event: any) => {
   }
 
   const rawPath = String(event.path || '');
-  const body = event.body ? JSON.parse(event.body) : {};
+  const actor=await authorize(event.headers?.authorization||event.headers?.Authorization,'staff');
+  if(!actor||(!actor.canViewFinances&&rawPath.endsWith('/analyze-financials')))return {statusCode:403,headers,body:JSON.stringify({ok:false,message:'غير مخوّل'})};
+  let body;
+  try {body={...JSON.parse(event.body||'{}'),...actor}}catch{return {statusCode:400,headers,body:'{}'}}
 
   try {
     // 1. GET /api/ai-center/status

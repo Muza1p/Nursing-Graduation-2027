@@ -25,9 +25,9 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
         manifest: {
           id: '/',
-          name: 'معهد التمريض — دفعة 2026 | التخرج 2027',
+          name: 'معهد التمريض — دفعة التمريض 2027',
           short_name: 'تخرج التمريض',
-          description: 'المنصة الرسمية المعتمدة لحفلة السكراب وحفل التخرج لمعهد التمريض — دفعة 2026 | التخرج 2027.',
+          description: 'المنصة الطلابية لحفلة السكراب وحفل التخرج لمعهد التمريض — دفعة التمريض 2027.',
           theme_color: '#090B10',
           background_color: '#090B10',
           display: 'standalone',
@@ -61,6 +61,7 @@ export default defineConfig(() => {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           clientsClaim: true,
+          globIgnores: ['**/AdminDashboard-*.js','**/AiTrendsStudioPage-*.js','**/GraduationStudio-*.js','**/MusicLibraryPage-*.js','**/GraduateDashboard-*.js','**/aistudio/**'],
           skipWaiting: true,
           navigateFallbackDenylist: [/^\/__\/auth/],
         },
@@ -72,7 +73,7 @@ export default defineConfig(() => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {

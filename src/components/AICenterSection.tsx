@@ -641,7 +641,7 @@ export const AICenterSection: React.FC = () => {
         title: draftTitleInput,
         tone: draftTone,
         length: draftLength,
-        audience: draftAudience,
+        audience: draftAudience === 'general' || draftAudience === 'students' ? draftAudience : 'supervisors',
         mainMessage: draftMainMessage,
         preferredProvider,
         anonymizedContext: anonymizedAggregates,

@@ -662,6 +662,7 @@ export interface PaymentReceiptSubmission {
   reviewedAt?: string;
   reviewNote?: string;
   rejectionReason?: string;
+  analysisConsent?: boolean;
   aiAnalysis?: ReceiptAiAnalysisResult;
   createdAt: string;
   updatedAt?: string;

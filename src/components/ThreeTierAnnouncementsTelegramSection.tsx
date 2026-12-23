@@ -1,3 +1,4 @@
+import {platformFetch} from '../services/api';
 import React, { useState, useEffect } from 'react';
 import {
   Megaphone,
@@ -309,7 +310,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
 
   const handleSetWebhook = async () => {
     try {
-      const res = await fetch('/api/telegram/set-webhook', {
+      const res = await platformFetch('/api/telegram/set-webhook', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ webhookUrl: webhookInputUrl }),
@@ -373,8 +374,8 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
     (s) =>
       s.role === 'supervisor' ||
       s.role === 'admin' ||
-      s.isVerifiedSupervisor === true ||
-      s.inviteStatus === 'pending_invite'
+      s.category === 'supervisor' ||
+      s.status === 'pending_start'
   );
 
   const currentAudienceTargetCount =
@@ -1798,7 +1799,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                     setFeedback(null);
                     try {
                       const res = await inviteTelegramSupervisorByUsername({
-                        username: inviteUsername,
+                        telegramUsername: inviteUsername,
                         displayName: inviteDisplayName,
                         canViewFinancialDetails: inviteCanViewFinances,
                         canEditPayments: inviteCanEditPayments,
@@ -1810,7 +1811,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                       if (res.success) {
                         setInviteUsername('');
                         setInviteDisplayName('');
-                        setLastCreatedInviteLink(res.deepLinkUrl || null);
+                        setLastCreatedInviteLink(res.inviteLink || null);
                       }
                     } finally {
                       setIsCreatingSupInvite(false);
@@ -1894,27 +1895,25 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                       return (
                         (s.fullName || '').toLowerCase().includes(q) ||
                         (s.telegramUsername || '').toLowerCase().includes(q) ||
-                        (s.invitedUsername || '').toLowerCase().includes(q) ||
+
                         (s.chatId || '').includes(q)
                       );
                     })
                     .map((sup) => {
                       const isPendingInvite =
-                        sup.inviteStatus === 'pending_invite' || !sup.chatId;
+                        sup.status === 'pending_start' || !sup.chatId;
                       const isActiveVerified =
                         Boolean(sup.chatId) &&
                         sup.status === 'active' &&
-                        sup.isVerifiedSupervisor &&
-                        sup.inviteStatus !== 'suspended' &&
-                        sup.inviteStatus !== 'revoked';
+                        isVerifiedSupervisorOrAdminSubscriber(sup);
 
                       return (
                         <tr key={sup.id} className="hover:bg-slate-50">
                           <td className="p-2.5 font-black text-slate-900">
                             <div>{sup.fullName}</div>
-                            {(sup.telegramUsername || sup.invitedUsername) && (
+                            {(sup.telegramUsername) && (
                               <div className="text-[11px] text-sky-700 font-mono" dir="ltr">
-                                @{sup.telegramUsername || sup.invitedUsername}
+                                @{sup.telegramUsername}
                               </div>
                             )}
                           </td>
@@ -1925,12 +1924,12 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                                 <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black">
                                   ⏳ دعوة ربط معلقة
                                 </span>
-                                {sup.deepLinkUrl && (
+                                {sup.supervisorInviteLink && (
                                   <div>
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        navigator.clipboard?.writeText(sup.deepLinkUrl!);
+                                        navigator.clipboard?.writeText(sup.supervisorInviteLink!);
                                         setFeedback({
                                           type: 'info',
                                           text: 'تم نسخ رابط الدعوة للمشرف.',
@@ -1965,7 +1964,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                               onChange={async (e) => {
                                 const res = await manageTelegramSupervisorAccess({
                                   subscriptionId: sup.id,
-                                  action: 'update_permissions',
+
                                   canViewFinancialDetails: e.target.checked,
                                   canEditPayments: Boolean(sup.canEditPayments),
                                 });
@@ -1985,7 +1984,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                               onChange={async (e) => {
                                 const res = await manageTelegramSupervisorAccess({
                                   subscriptionId: sup.id,
-                                  action: 'update_permissions',
+
                                   canViewFinancialDetails:
                                     sup.canViewFinancialDetails !== false,
                                   canEditPayments: e.target.checked,
@@ -2015,7 +2014,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                                   onClick={async () => {
                                     const res = await manageTelegramSupervisorAccess({
                                       subscriptionId: sup.id,
-                                      action: 'suspend',
+                                      status: 'suspended',
                                     });
                                     setFeedback({
                                       type: res.success ? 'success' : 'error',
@@ -2032,7 +2031,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                                   onClick={async () => {
                                     const res = await manageTelegramSupervisorAccess({
                                       subscriptionId: sup.id,
-                                      action: 'activate',
+                                      status: 'active',
                                     });
                                     setFeedback({
                                       type: res.success ? 'success' : 'error',
@@ -2050,7 +2049,7 @@ export const ThreeTierAnnouncementsTelegramSection: React.FC = () => {
                                 onClick={async () => {
                                   const res = await manageTelegramSupervisorAccess({
                                     subscriptionId: sup.id,
-                                    action: 'revoke',
+                                    revokeSupervisorRole: true,
                                   });
                                   setFeedback({
                                     type: res.success ? 'success' : 'error',

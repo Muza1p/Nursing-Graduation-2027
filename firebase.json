@@ -1,6 +1,7 @@
 {
   "firestore": {
-    "rules": "firestore.rules"
+    "rules": "firestore.rules",
+    "database": "ai-studio-nursinggraduatio-cb8c0a34-4449-49fe-b14a-60dc7cb076a1"
   },
   "hosting": {
     "public": "dist",

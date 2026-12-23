@@ -248,8 +248,7 @@ export const GraduateDashboard: React.FC = () => {
       (s) =>
         s.status === 'active' &&
         s.isLinkedToAccount &&
-        (s.linkedUserId === currentUid ||
-          s.id === currentUser.linkedScrubStudentId)
+        s.linkedUserId === currentUid
     );
   }, [scrubStudents, currentUser, currentUid]);
 
@@ -504,6 +503,12 @@ export const GraduateDashboard: React.FC = () => {
 
   return (
     <div className="py-6 sm:py-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 text-right">
+      <div className="panel"><h2>مساحة الخريج</h2>
+      <div className="actions">
+      <button className="primary" onClick={()=>navigateTo('payments')}>دفعاتي ووصولاتي</button>
+      <button className="quiet" onClick={()=>setActiveTab('find_record')}>ربط السجل</button>
+      <button className="quiet" onClick={()=>navigateTo('graduation_studio')}>بطاقتي</button>
+      <button className="quiet" onClick={()=>setActiveTab('settings')}>تعديل حسابي</button></div></div>
       {/* 1 & 2. Personal Profile Header + Avatar + Triple Name + Personalized Greeting */}
       <div className="rounded-3xl bg-gradient-to-br from-[#101B2C] via-[#122438] to-[#0A0D12] border border-[#35D6C2]/30 p-5 sm:p-8 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 shadow-2xl clinical-grid-bg relative overflow-hidden">
         <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 w-full lg:w-auto">

@@ -1,3 +1,4 @@
+import {platformCache as localStorage} from '../platform/cache';
 import {
   EventConfig,
   Graduate,
@@ -328,19 +329,10 @@ export class LocalStorageManager {
         return INITIAL_GRADUATES;
       }
       const rawList: Graduate[] = JSON.parse(data);
-      const list = rawList.filter(
-        (g) =>
-          !DEMO_GRADUATE_IDS.has(g.id) &&
-          !g.fullName.includes('حسين عبدالله جاسم') &&
-          !g.fullName.includes('حسين عبد الله جاسم') &&
-          !g.email.toLowerCase().includes('922r_h')
-      );
-      if (list.length !== rawList.length) {
-        this.saveGraduates(list);
-      }
+      const list = rawList.filter(g=>!DEMO_GRADUATE_IDS.has(g.id));
       return list.map((g) => {
-        const scrubFee = g.scrubDueIQD && g.scrubDueIQD !== 100000 ? g.scrubDueIQD : 35000;
-        const gradFee = g.gradDueIQD || 50000;
+        const scrubFee = g.scrubDueIQD ?? 35000;
+        const gradFee = g.gradDueIQD ?? 50000;
         const scrubPaid = g.scrubPaidIQD ?? 0;
         const gradPaid = g.gradPaidIQD ?? 0;
         const totalPaid = scrubPaid + gradPaid;
@@ -380,16 +372,7 @@ export class LocalStorageManager {
         return INITIAL_PAYMENTS;
       }
       const rawList: PaymentTransaction[] = JSON.parse(data);
-      const list = rawList.filter(
-        (p) =>
-          !DEMO_PAYMENT_IDS.has(p.id) &&
-          !DEMO_GRADUATE_IDS.has(p.graduateId) &&
-          !p.graduateName.includes('حسين عبدالله جاسم') &&
-          !p.graduateName.includes('حسين عبد الله جاسم')
-      );
-      if (list.length !== rawList.length) {
-        this.savePayments(list);
-      }
+      const list = rawList.filter(p=>!DEMO_PAYMENT_IDS.has(p.id));
       return list.map((p) => ({
         ...p,
         eventTarget: p.eventTarget || 'scrub_night',

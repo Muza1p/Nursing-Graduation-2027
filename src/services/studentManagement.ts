@@ -1,3 +1,4 @@
+import {platformCache as localStorage} from '../platform/cache';
 import {
   collection,
   doc,
@@ -647,49 +648,15 @@ export class ScrubStudentStorage {
     try {
       const raw = localStorage.getItem(SCRUB_STUDENTS_STORAGE_KEY);
       if (!raw) return [];
-      const parsed = JSON.parse(raw) as ScrubStudent[];
-      const demoIds = new Set(['grad-admin', 'grad-mod', 'grad-2', 'grad-3', 'grad-4', 'grad-advance-1']);
-      let modified = false;
-      const filtered = parsed.filter((s) => {
-        const norm = normalizeArabicName(s.fullName);
-        if (norm === 'حسين عبدالله جاسم' || norm === 'حسين عبد الله جاسم') {
-          modified = true;
-          return false;
-        }
-        return true;
-      });
-      const cleaned = filtered.map((s) => {
-        if (
-          s.needsReview &&
-          ((s.potentialMatchId && demoIds.has(s.potentialMatchId)) ||
-            (s.reviewNote &&
-              (s.reviewNote.includes('كرار حيدر الموسوي') ||
-                s.reviewNote.includes('حسين عبدالله جاسم') ||
-                s.reviewNote.includes('حسين عبد الله جاسم'))))
-        ) {
-          modified = true;
-          return {
-            ...s,
-            needsReview: false,
-            reviewNote: undefined,
-            potentialMatchId: undefined,
-            potentialMatchName: undefined,
-          };
-        }
-        return s;
-      });
-      const deduped = deduplicateStudentsList(cleaned);
-      if (deduped.length !== parsed.length || modified) {
-        this.saveStudents(deduped);
-      }
-      return deduped;
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)?parsed:[];
     } catch {
       return [];
     }
   }
 
   static saveStudents(students: ScrubStudent[]): void {
-    const deduped = deduplicateStudentsList(students);
+    const deduped = students;
     localStorage.setItem(SCRUB_STUDENTS_STORAGE_KEY, JSON.stringify(deduped));
   }
 
@@ -697,25 +664,15 @@ export class ScrubStudentStorage {
     try {
       const raw = localStorage.getItem(STUDENT_PAYMENTS_STORAGE_KEY);
       if (!raw) return [];
-      const parsed = JSON.parse(raw) as StudentPayment[];
-      const filtered = parsed.filter((p) => {
-        const norm = normalizeArabicName(p.studentName);
-        if (norm === 'حسين عبدالله جاسم' || norm === 'حسين عبد الله جاسم') return false;
-        if (isErroneousLegacyAutoSeedPayment(p)) return false;
-        return true;
-      });
-      const deduped = deduplicatePaymentsList(filtered);
-      if (deduped.length !== parsed.length) {
-        this.saveStudentPayments(deduped);
-      }
-      return deduped;
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)?parsed:[];
     } catch {
       return [];
     }
   }
 
   static saveStudentPayments(payments: StudentPayment[]): void {
-    const deduped = deduplicatePaymentsList(payments);
+    const deduped = payments;
     localStorage.setItem(STUDENT_PAYMENTS_STORAGE_KEY, JSON.stringify(deduped));
   }
 
@@ -812,84 +769,6 @@ export async function recordSystemAuditLog(entry: {
 }
 
 // Fetch from Firestore for public student lookup and admin roster, merging safely with local state
-export async function syncScrubRosterFromFirestore(): Promise<{
-  students: ScrubStudent[];
-  studentPayments: StudentPayment[];
-} | null> {
-  try {
-    const stuSnap = await getDocs(collection(db, 'scrub_students'));
-    const paySnap = await getDocs(collection(db, 'student_payments'));
-
-    if (stuSnap.empty) {
-      return null;
-    }
-
-    const fsStudents = deduplicateStudentsList(
-      stuSnap.docs
-        .map((d) => ({ ...d.data(), id: d.id } as ScrubStudent))
-        .filter((s) => {
-          const norm = normalizeArabicName(s.fullName);
-          return norm !== 'حسين عبدالله جاسم' && norm !== 'حسين عبد الله جاسم';
-        })
-    );
-
-    const rawFsPayments = paySnap.docs.map((d) => ({ ...d.data(), id: d.id } as StudentPayment));
-    const hasErroneousAutoSeeds = rawFsPayments.some((p) => isErroneousLegacyAutoSeedPayment(p));
-    const fsPayments = deduplicatePaymentsList(
-      rawFsPayments.filter((p) => {
-        const norm = normalizeArabicName(p.studentName);
-        if (norm === 'حسين عبدالله جاسم' || norm === 'حسين عبد الله جاسم') return false;
-        if (isErroneousLegacyAutoSeedPayment(p)) return false;
-        return true;
-      })
-    );
-
-    // Recalculate financials for every student from verified payments
-    const recalculated = fsStudents
-      .map((s) => recalculateStudentFinancials(s, fsPayments))
-      .sort((a, b) => a.studentNumber - b.studentNumber);
-
-    // If Firestore had fewer than 244 active students OR had un-reconciled v2 seeds, run the v3 reconciliation & merge
-    const activeCount = recalculated.filter((s) => s.status === 'active').length;
-    if (
-      activeCount < 244 ||
-      hasErroneousAutoSeeds ||
-      !ScrubStudentStorage.isInitialImportDone()
-    ) {
-      const mergedReport = await importOfficial244ScrubStudents({
-        existingStudents: recalculated,
-        existingPayments: fsPayments,
-        existingGraduates: LocalStorageManager.getGraduates(),
-        actorName: 'النظام الآلي — تدقيق ومطابقة القوائم الرسمية (244 طالب)',
-      });
-      const rec46 = await reconcileAndImportSubmitted46Names({
-        existingStudents: mergedReport.students,
-        existingPayments: mergedReport.studentPayments,
-        actorName: 'النظام الآلي — فحص ومطابقة قائمة الـ 46 طالباً',
-      });
-      return {
-        students: rec46.students,
-        studentPayments: mergedReport.studentPayments,
-      };
-    }
-
-    const rec46 = await reconcileAndImportSubmitted46Names({
-      existingStudents: recalculated,
-      existingPayments: fsPayments,
-      actorName: 'النظام الآلي — فحص ومطابقة قائمة الـ 46 طالباً',
-    });
-
-    ScrubStudentStorage.saveStudents(rec46.students);
-    ScrubStudentStorage.saveStudentPayments(fsPayments);
-    ScrubStudentStorage.markInitialImportDone();
-
-    return { students: rec46.students, studentPayments: fsPayments };
-  } catch (err) {
-    console.warn('syncScrubRosterFromFirestore note:', err);
-    return null;
-  }
-}
-
 // Fetch a single linked student's private Scrub Party record and payments (for logged-in Student privacy view)
 export async function fetchLinkedStudentFinancialsForUser(
   userId: string,
@@ -3554,7 +3433,7 @@ export function parseBulkPaymentAdditionsInput(params: {
       ? matchedStudent.officialTotalFeeIQD ?? 50000
       : matchedStudent.totalFeeIQD || 35000;
     const previousPaid = isOfficial
-      ? getOfficialGradPaidAmountForStudent(matchedStudent.id, existingPayments)
+      ? getOfficialGradPaidAmountForStudent(matchedStudent, existingPayments)
       : matchedStudent.verifiedPaidIQD || 0;
 
     const newTotal = previousPaid + item.amountIQD;
@@ -3667,7 +3546,7 @@ export async function executeBulkPaymentAdditions(params: {
       receiptNumber: `BLK-${Date.now().toString().slice(-5)}-${row.rowIndex}`,
       recordedBy: actorName,
       recordedByUid: actorUid || auth.currentUser?.uid || 'local-admin',
-      recordedByRole: actorRole || 'super_admin',
+      referenceCode: payId,
       isVerified: true,
       verificationStatus: 'verified',
       verifiedBy: actorName,
