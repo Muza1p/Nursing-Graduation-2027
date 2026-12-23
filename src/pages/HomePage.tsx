@@ -221,6 +221,29 @@ export const HomePage: React.FC = () => {
         <AnnouncementsSection />
       </div>
 
+      <section dir="rtl" aria-labelledby="platform-social" className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+        <div className="rounded-3xl border border-white/10 bg-[#101827] p-5 sm:p-8 space-y-5">
+          <div className="space-y-2">
+            <p className="text-sm font-bold text-[#35D6C5]">دفعة 2027 • مجتمعنا</p>
+            <h2 id="platform-social" className="text-2xl font-black text-white">حسابات المنصة وذكرياتنا</h2>
+            <p className="text-sm text-slate-300">تابع أخبار الدفعة ولحظاتها على حساباتنا، واستعرض الصور المحفوظة في معرض المنصة.</p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <a href="https://www.tiktok.com/@nurs10e" target="_blank" rel="noopener noreferrer" className="rounded-2xl border border-white/15 p-5 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-[#35D6C5]">
+              <strong className="block text-white">TikTok</strong><span dir="ltr" className="block text-sm text-[#35D6C5]">@nurs10e</span>
+            </a>
+            {eventConfig.instagramUrl && /^https:\/\/(www\.)?instagram\.com\//i.test(eventConfig.instagramUrl) && (
+              <a href={eventConfig.instagramUrl} target="_blank" rel="noopener noreferrer" className="rounded-2xl border border-white/15 p-5 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-[#35D6C5]">
+                <strong className="block text-white">Instagram</strong><span className="block text-sm text-slate-300">الحساب والهايلايت</span>
+              </a>
+            )}
+            <button type="button" onClick={() => navigateTo('gallery')} className="rounded-2xl border border-white/15 p-5 text-right hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-[#35D6C5]">
+              <strong className="block text-white">أرشيف الذكريات</strong><span className="block text-sm text-slate-300">معرض صور الدفعة</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
       {/* 5. Gallery & Photos Section */}
       <div className="border-t border-white/10 pt-2">
         <GallerySection limit={6} />
