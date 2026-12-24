@@ -98,6 +98,7 @@ const Assistant = React.lazy(() =>
   import('./platform/Assistant').then((m) => ({ default: m.Assistant })),
 );
 
+const Study=React.lazy(()=>import('./study/Study'));
 const MainContent: React.FC = () => {
   const {
     currentPage,
@@ -159,7 +160,8 @@ const MainContent: React.FC = () => {
               <>
                 {currentPage === 'community' && <Community />}
                 {currentPage === 'assistant' && <Assistant />}
-                {currentPage === 'home' && <HomePage />}
+                {currentPage==='study' && <Study/>}
+{currentPage === 'home' && <HomePage />}
                 {currentPage === 'events' && <EventsPage />}
                 {currentPage === 'scrub_night' && <ScrubNightPage />}
                 {currentPage === 'official_grad' && <OfficialGraduationPage />}

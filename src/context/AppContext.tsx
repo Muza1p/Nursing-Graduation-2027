@@ -167,6 +167,7 @@ import {
 
 export type PageRoute =
   | 'home'
+  | 'study'
   | 'community'
   | 'assistant'
   | 'events'
@@ -1015,6 +1016,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setEventConfig((prev) => ({
             ...prev,
             ...cloudCfg,
+        ...(!cloudCfg.officialGradCountdownDate && (!cloudCfg.officialGraduationDate || cloudCfg.officialGraduationDate.startsWith('قريب')) && (!cloudCfg.officialGraduationStatus || cloudCfg.officialGraduationStatus==='coming_soon') ? {
+          officialGraduationDate:DEFAULT_CONFIG.officialGraduationDate,officialGradCountdownEnabled:true,officialGradCountdownDate:DEFAULT_CONFIG.officialGradCountdownDate,officialGraduationStatus:DEFAULT_CONFIG.officialGraduationStatus,
+        }:{}),
             brandName: isOldCloudBrandName ? DEFAULT_CONFIG.brandName : cloudCfg.brandName!,
             brandSubtitle: isOldCloudSubtitle ? DEFAULT_CONFIG.brandSubtitle : cloudCfg.brandSubtitle!,
             aboutSiteText: cloudCfg.aboutSiteText?.trim() || prev.aboutSiteText || DEFAULT_CONFIG.aboutSiteText,

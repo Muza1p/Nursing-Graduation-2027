@@ -1,3 +1,4 @@
+import {GraduationClock} from '../platform/GraduationClock';
 import { lazy, Suspense, useState, useEffect } from 'react';
 import {
   ArrowLeft,
@@ -34,36 +35,6 @@ const tools = [
   ['music', 'مكتبة الصوتيات', Music, 'أغاني الدفعة'],
   ['team', 'فريق التنظيم', Users, 'التواصل مع المنظمين'],
 ] as const;
-function Countdown() {
-  const { eventConfig } = useApp();
-  const [now, set] = useState(Date.now);
-  const event = nextEvent(eventConfig, now);
-  useEffect(() => {
-    if (!event) return;
-    const id = setInterval(() => set(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [event?.when]);
-  if (!event) return null;
-  const n = Math.floor((event.when - now) / 1000);
-  return (
-    <div className="countRow">
-      <strong>{event.title}</strong>
-      <div>
-        {[
-          Math.floor(n / 86400),
-          Math.floor(n / 3600) % 24,
-          Math.floor(n / 60) % 60,
-          n % 60,
-        ].map((v, i) => (
-          <span key={i}>
-            <b>{String(v).padStart(2, '0')}</b>
-            {['يوم', 'ساعة', 'دقيقة', 'ثانية'][i]}
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
 export function HomePage() {
   const {
     navigateTo: go,
@@ -79,7 +50,9 @@ export function HomePage() {
       : 'graduate_dashboard';
   return (
     <div className="front">
-      <section className="campus cover">
+      <Community/>
+<div className="campus launch"><GraduationClock/><button onClick={()=>go('study')}><BookOpen/><span><b>مكتبة الفاينل</b><small>٥ ملازم · اختبارات ومراجعة بدون نت</small></span><ArrowLeft/></button></div>
+<section className="campus cover">
         <img
           src={import.meta.env.BASE_URL + 'assets/luxury-hero-scene.png'}
           alt=""
@@ -109,7 +82,7 @@ export function HomePage() {
         </div>
       </section>
       <div className="campus">
-        <Countdown />
+
         <div className="jump">
           {(
             [
@@ -144,7 +117,7 @@ export function HomePage() {
           ))}
         </div>
       </div>
-      <Community />
+
       <div className="campus">
         <button
           className="quiet"

@@ -58,12 +58,12 @@ export const DEFAULT_CONFIG: EventConfig = {
   // Official Graduation 2027 Config
   officialGraduationTitle: 'حفل تخرج دفعة 2027',
   officialGraduationYear: '2027',
-  officialGraduationStatus: 'coming_soon',
-  officialGraduationDate: 'قريباً',
+  officialGraduationStatus: 'date_announced',
+  officialGraduationDate: '25/01/2027', officialGradCountdownDate:'2027-01-25',
   officialGraduationLocation: 'قريباً',
   officialGraduationSashColor: 'تركوازي (وشاح التمريض)',
   officialGraduationSchedule: 'سيتم إعلان الموعد والقاعة والجدول الزمني من قِبل فريق تنظيم الدفعة فور تحديدها',
-  officialGradCountdownEnabled: false, // Do NOT run countdown until configured
+  officialGradCountdownEnabled: true,
   officialGradFeeIQD: 50000,
 
   // General & Media
@@ -264,6 +264,9 @@ export class LocalStorageManager {
       const merged: EventConfig = {
         ...DEFAULT_CONFIG,
         ...parsed,
+        ...(!parsed.officialGradCountdownDate && (!parsed.officialGraduationDate || parsed.officialGraduationDate.startsWith('قريب')) && (!parsed.officialGraduationStatus || parsed.officialGraduationStatus==='coming_soon') ? {
+          officialGraduationDate:DEFAULT_CONFIG.officialGraduationDate,officialGradCountdownEnabled:true,officialGradCountdownDate:DEFAULT_CONFIG.officialGradCountdownDate,officialGraduationStatus:DEFAULT_CONFIG.officialGraduationStatus,
+        }:{}),
         supportPhone: '07800088386',
         organizers: DEFAULT_CONFIG.organizers,
         scrubFeeIQD: 35000,

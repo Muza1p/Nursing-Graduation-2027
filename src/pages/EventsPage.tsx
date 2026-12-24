@@ -1,3 +1,4 @@
+import {GraduationClock} from '../platform/GraduationClock';
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { CountdownTimer } from '../components/CountdownTimer';
@@ -248,21 +249,8 @@ export const EventsPage: React.FC = () => {
           </div>
 
           {/* Graduation Countdown Notice */}
-          {eventConfig.officialGradCountdownEnabled && eventConfig.officialGradCountdownDate ? (
-            <div className="max-w-4xl mx-auto">
-              <CountdownTimer />
-            </div>
-          ) : (
-            <div className="p-6 rounded-2xl bg-[#101B2C] border border-[#35D6C2]/25 text-center space-y-2">
-              <AlertCircle className="w-7 h-7 text-[#D7B875] mx-auto opacity-85" />
-              <h4 className="text-sm font-bold text-[#F4F8FC]">موعد وقاعة حفل تخرج دفعة 2027: قريباً</h4>
-              <p className="text-xs text-slate-300 max-w-md mx-auto leading-relaxed">
-                لم يتم تحديد الموعد النهائي والقاعة حتى الآن. سيقوم فريق تنظيم الدفعة بتثبيت الموعد وتفعيل العداد التنازلي فور تحديده.
-              </p>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <GraduationClock/>
+<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="rounded-2xl bg-[#101B2C] border border-[#35D6C2]/20 p-5 space-y-2">
               <div className="w-9 h-9 rounded-xl bg-[#35D6C2]/15 text-[#35D6C2] flex items-center justify-center">
                 <Calendar className="w-4 h-4" />

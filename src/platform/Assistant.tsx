@@ -73,7 +73,7 @@ export function Assistant() {
     .sort((a, b) => b.score - a.score);
   return (
     <section className="campus workspace">
-      <h1>مساعد الدفعة</h1>
+      <h1>مساعد الدفعة</h1><button className="primary" onClick={()=>go('study')}>البحث الذكي في الملازم بدون نت</button>
       <p>
         ابحث بمعلومات المنصة، حتى لو الإنترنت ضعيف. لا تكتب معلومات الدفع هنا.
       </p>

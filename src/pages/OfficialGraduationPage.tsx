@@ -1,3 +1,4 @@
+import {GraduationClock} from '../platform/GraduationClock';
 import {Preparation} from '../platform/Preparation';
 import React from 'react';
 import { useApp } from '../context/AppContext';
@@ -121,7 +122,7 @@ export const OfficialGraduationPage: React.FC = () => {
 
       <AnimatedEcgWaveform color="#35D6C2" opacity="opacity-25" className="w-full h-10" />
 
-      <Preparation/>
+      <GraduationClock/><Preparation/>
       {/* Status Grid (No Fake Countdown until Date is Configured) */}
       <div className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="rounded-2xl bg-[#101B2C] border border-[#35D6C2]/25 p-6 space-y-3 shadow-lg">

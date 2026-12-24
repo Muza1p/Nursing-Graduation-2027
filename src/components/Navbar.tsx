@@ -13,7 +13,7 @@ import { NotificationCenterModal } from './NotificationCenterModal';
 import { subscribeToNotifications } from '../services/notificationService';
 import { normalize } from '../platform/core';
 export const links: Partial<Record<PageRoute, string>> = {
-  home: 'الرئيسية',
+  home: 'الرئيسية',study:'الدراسة والاختبارات',
   events: 'الفعاليات',
   gallery: 'الذكريات',
   announcements: 'الإعلانات',

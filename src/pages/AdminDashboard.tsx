@@ -259,6 +259,7 @@ export const AdminDashboard: React.FC = () => {
 
   const [editOfficialTitle, setEditOfficialTitle] = useState(eventConfig.officialGraduationTitle || 'حفل تخرج دفعة 2027');
   const [editOfficialStatus, setEditOfficialStatus] = useState<GraduationOfficialStatus>(eventConfig.officialGraduationStatus || 'coming_soon');
+  const [gradDay,changeDay]=useState(eventConfig.officialGradCountdownDate?.slice(0,10)||'2027-01-25');
   const [editOfficialDate, setEditOfficialDate] = useState(eventConfig.officialGraduationDate || 'قريباً');
   const [editOfficialLocation, setEditOfficialLocation] = useState(eventConfig.officialGraduationLocation || 'قريباً');
   const [editOfficialSashColor, setEditOfficialSashColor] = useState(eventConfig.officialGraduationSashColor || 'تركوازي (وشاح التمريض)');
@@ -382,7 +383,7 @@ export const AdminDashboard: React.FC = () => {
 
       officialGraduationTitle: editOfficialTitle.trim(),
       officialGraduationStatus: editOfficialStatus,
-      officialGraduationDate: editOfficialDate.trim(),
+      officialGradCountdownDate:gradDay,officialGraduationDate:editOfficialDate.trim(),
       officialGraduationLocation: editOfficialLocation.trim(),
       officialGraduationSashColor: editOfficialSashColor.trim(),
       officialGradCountdownEnabled: editOfficialGradCountdownEnabled,
@@ -3624,7 +3625,7 @@ export const AdminDashboard: React.FC = () => {
                       onChange={(e) => setEditOfficialGradCountdownEnabled(e.target.checked)}
                       className="w-4 h-4 accent-[#35D6C5] rounded"
                     />
-                    <span>تفعيل عداد التخرج الرسمي</span>
+                    <span>تفعيل عداد التخرج الرسمي</span></label><label>بداية يوم التخرج في بغداد<input type="date" value={gradDay} onChange={e=>{changeDay(e.target.value);setEditOfficialDate(e.target.value.split("-").reverse().join("/"))}}/>
                   </label>
                   <label className="flex items-center gap-2 cursor-pointer text-xs text-[#D6B777]">
                     <input

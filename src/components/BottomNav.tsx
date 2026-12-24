@@ -1,4 +1,4 @@
-import { Home, Wallet, UserRound, Images, Sparkles } from 'lucide-react';
+import { BookOpen, Home, Wallet, UserRound, Images, Sparkles } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 export function BottomNav() {
   const { currentPage, navigateTo, firebaseUser } = useApp();
@@ -6,7 +6,7 @@ export function BottomNav() {
     ['home', 'الرئيسية', Home],
     ['payments', 'دفعاتي', Wallet],
     ['assistant', 'المساعد', Sparkles],
-    ['gallery', 'الذكريات', Images],
+    ['study','الدراسة',BookOpen],
     [firebaseUser ? 'graduate_dashboard' : 'login', 'حسابي', UserRound],
   ] as const;
   return (

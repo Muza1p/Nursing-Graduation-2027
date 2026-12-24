@@ -139,12 +139,12 @@ export const Footer: React.FC = () => {
           <p className="text-xs sm:text-sm text-[#D6B779] font-medium tracking-wide">
             تم صنع الموقع بالكامل بواسطة{' '}
             <a
-              href="https://www.instagram.com/mustafaa.hassoun"
+              href="https://www.instagram.com/m8u1.6"
               target="_blank"
               rel="noopener noreferrer"
               className="font-bold text-[#21D4C2] hover:text-white hover:underline transition-colors inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/5 border border-white/10"
             >
-              <span>مصطفى علي حسون</span>
+              <span>مصطفى علي حسون <bdi>@m8u1.6</bdi></span>
               <Instagram className="w-3.5 h-3.5 text-[#D6B779]" />
             </a>
           </p>

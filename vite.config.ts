@@ -58,8 +58,8 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-          cleanupOutdatedCaches: true,
+          importScripts:['/offline-pdf.js'],maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+          cleanupOutdatedCaches: true,globPatterns:['**/*.{js,css,html,svg,png,woff2}','notes/*.json','feed/*.jpg'],
           clientsClaim: true,
           globIgnores: ['**/AdminDashboard-*.js','**/AiTrendsStudioPage-*.js','**/GraduationStudio-*.js','**/MusicLibraryPage-*.js','**/GraduateDashboard-*.js','**/aistudio/**'],
           skipWaiting: true,
