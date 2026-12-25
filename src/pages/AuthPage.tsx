@@ -431,44 +431,6 @@ export const AuthPage: React.FC<{ initialMode?: 'login' | 'register' | 'otp' }> 
                       <span className="leading-relaxed font-semibold">{formError}</span>
                     </div>
 
-                    {(formError.includes('auth/internal-error') ||
-                      formError.includes('auth/unauthorized-domain') ||
-                      formError.includes('auth/operation-not-allowed')) && (
-                      <div className="p-3 rounded-xl bg-[#090E17] border border-white/10 text-[11px] text-slate-300 space-y-2">
-                        <p className="font-bold text-[#5CE1E6]">
-                          التشخيص الدقيق والحل في Firebase Console (خطة Spark المجانية):
-                        </p>
-                        <p>
-                          1. في مشروعك (<code className="text-white font-mono" dir="ltr">{resolvedFirebaseConfig.projectId}</code>) تم تفعيل إجبار <strong className="text-white">Firebase App Check Enforcement</strong> على خدمة <strong className="text-white">Authentication</strong> بدون مفتاح reCAPTCHA.
-                        </p>
-                        <p>
-                          2. لإيقاف هذا الحظر مجاناً: افتح{' '}
-                          <a
-                            href={`https://console.firebase.google.com/project/${resolvedFirebaseConfig.projectId}/appcheck/products`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-[#35D6C5] underline font-bold"
-                          >
-                            Firebase Console &gt; App Check &gt; APIs
-                          </a>{' '}
-                          واضغط على <strong className="text-white">Authentication</strong> ثم اختر <strong className="text-emerald-400">Unenforce (إلغاء الإجبار)</strong>.
-                        </p>
-                        <p>
-                          3. تأكد من وجود النطاق الحالي (<code className="text-[#35D6C5] font-mono" dir="ltr">{currentHostname}</code>) في <strong className="text-white">Authentication &gt; Settings &gt; Authorized domains</strong>.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAuthMethodTab('email');
-                            setFormError(null);
-                          }}
-                          className="mt-1 inline-flex items-center gap-1.5 text-[#35D6C5] hover:underline font-bold cursor-pointer"
-                        >
-                          <Mail className="w-3.5 h-3.5" />
-                          <span>أو سجل دخولك فوراً عبر تبويب (البريد وكلمة المرور)</span>
-                        </button>
-                      </div>
-                    )}
                   </div>
                 )}
 

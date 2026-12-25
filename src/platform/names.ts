@@ -1,0 +1,45 @@
+// Normalize Arabic name strictly for duplicate detection and search (never alters stored/displayed fullName)
+export function normalizeArabicName(name: string): string {
+  if (!name) return '';
+  return (
+    name
+      .trim()
+      .replace(/\s+/g, ' ')
+      // Remove Arabic diacritics (tashkeel) and tatweel
+      .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+      // Normalize Alef variants (أ إ آ ٱ -> ا)
+      .replace(/[أإآٱ]/g, 'ا')
+      // Normalize Teh Marbuta (ة -> ه)
+      .replace(/ة/g, 'ه')
+      // Normalize Alef Maksura (ى -> ي)
+      .replace(/ى/g, 'ي')
+      // Normalize common PDF OCR ligature artifacts (اال -> الا, هللا -> الله)
+      .replace(/هللا/g, 'الله')
+      .replace(/هالل/g, 'هلال')
+      .replace(/االء/g, 'الاء')
+      .replace(/عالء/g, 'علاء')
+      .replace(/جالل/g, 'جلال')
+      .replace(/جالب/g, 'جلاب')
+      .replace(/روال/g, 'رولا')
+      .replace(/غيالن/g, 'غيلان')
+      .replace(/شعالن/g, 'شعلان')
+      .replace(/عالوي/g, 'علاوي')
+      .replace(/عبداالمير/g, 'عبدالامير')
+      .replace(/عبد\s+االمير/g, 'عبدالامير')
+      // Normalize common compound spacing like "عبد الله" -> "عبدالله" and attached words like "سؤددوليد" -> "سؤدد وليد"
+      .replace(/سؤدد\s*وليد/g, 'سؤدد وليد')
+      .replace(/سودد\s*وليد/g, 'سودد وليد')
+      .replace(/عبد\s+الله/g, 'عبدالله')
+      .replace(/عبد\s+الحسين/g, 'عبدالحسين')
+      .replace(/عبد\s+الامير/g, 'عبدالامير')
+      .replace(/عبد\s+الساده/g, 'عبدالساده')
+      .replace(/عبد\s+الزهره/g, 'عبدالزهره')
+      .replace(/عبد\s+الواحد/g, 'عبدالواحد')
+      .replace(/عبد\s+الكاظم/g, 'عبدالكاظم')
+      .replace(/عبد\s+الرضا/g, 'عبدالرضا')
+      .replace(/عبد\s+الحمزه/g, 'عبدالحمزه')
+      .replace(/عبد\s+العباس/g, 'عبدالعباس')
+      .replace(/عبد\s+الرسول/g, 'عبدالرسول')
+      .toLowerCase()
+  );
+}

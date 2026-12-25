@@ -259,6 +259,7 @@ export const AdminDashboard: React.FC = () => {
 
   const [editOfficialTitle, setEditOfficialTitle] = useState(eventConfig.officialGraduationTitle || 'حفل تخرج دفعة 2027');
   const [editOfficialStatus, setEditOfficialStatus] = useState<GraduationOfficialStatus>(eventConfig.officialGraduationStatus || 'coming_soon');
+  const [gradDay,changeDay]=useState(eventConfig.officialGradCountdownDate?.slice(0,10)||'2027-01-25');
   const [editOfficialDate, setEditOfficialDate] = useState(eventConfig.officialGraduationDate || 'قريباً');
   const [editOfficialLocation, setEditOfficialLocation] = useState(eventConfig.officialGraduationLocation || 'قريباً');
   const [editOfficialSashColor, setEditOfficialSashColor] = useState(eventConfig.officialGraduationSashColor || 'تركوازي (وشاح التمريض)');
@@ -382,7 +383,7 @@ export const AdminDashboard: React.FC = () => {
 
       officialGraduationTitle: editOfficialTitle.trim(),
       officialGraduationStatus: editOfficialStatus,
-      officialGraduationDate: editOfficialDate.trim(),
+      officialGradCountdownDate:gradDay,officialGraduationDate:editOfficialDate.trim(),
       officialGraduationLocation: editOfficialLocation.trim(),
       officialGraduationSashColor: editOfficialSashColor.trim(),
       officialGradCountdownEnabled: editOfficialGradCountdownEnabled,
@@ -589,409 +590,44 @@ export const AdminDashboard: React.FC = () => {
 
   return (
     <div className="py-6 sm:py-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8 text-right">
-      {/* Top Healthcare Administration Banner with Officer Details */}
-      <div className="rounded-3xl bg-gradient-to-br from-[#101B2C] via-[#162238] to-[#0A0D12] border border-[#35D6C2]/30 p-6 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 shadow-2xl clinical-grid-bg">
-        <div className="flex items-center gap-4">
-          <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-[#342A78] to-[#101B2C] border-2 border-[#35D6C2]/40 text-[#35D6C2] flex items-center justify-center text-2xl font-black shadow-lg shrink-0">
-            <ShieldAlert className="w-8 h-8" />
-          </div>
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-xl sm:text-2xl font-black text-[#F4F8FC]">
-                لوحة إدارة وتنظيم شؤون الدفعة — تخرج دفعة التمريض 2027
-              </h1>
-              <span className={`px-2.5 py-0.5 rounded-lg text-[11px] font-bold border ${
-                isSuperAdmin
-                  ? 'bg-[#D7B875]/20 text-[#D7B875] border-[#D7B875]/35'
-                  : 'bg-[#342A78]/60 text-indigo-200 border-indigo-400/40'
-              }`}>
-                {isSuperAdmin ? 'مشرف ومنظم المنصة (Super Admin)' : 'مشرف في فريق تنظيم الدفعة'}
-              </span>
-            </div>
-            <p className="text-xs text-slate-300">
-              تخرج طلاب معهد التمريض — دفعة 2027 • المنظم المسؤول: <strong className="text-[#35D6C2]">{currentUser?.displayTitle || currentUser?.fullName}</strong>
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
-          <button
-            onClick={() => {
-              setPayTargetMode('advance');
-              setShowPayModal(true);
-            }}
-            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#D7B875] to-[#bf9e5a] hover:opacity-95 text-[#0A0D12] font-extrabold text-xs shadow-lg shadow-[#D7B875]/20 flex items-center gap-1.5"
-          >
-            <Banknote className="w-4 h-4" />
-            <span>تسجيل عربون كاش مسبق</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setPayTargetMode('existing');
-              setShowPayModal(true);
-            }}
-            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#35D6C2] to-[#24B8A5] hover:opacity-95 text-[#0A0D12] font-extrabold text-xs shadow-lg shadow-[#35D6C2]/20 flex items-center gap-1.5"
-          >
-            <CreditCard className="w-4 h-4" />
-            <span>تسجيل دفعة خريج مسجل</span>
-          </button>
-
-          <button
-            onClick={() => setShowAddGradModal(true)}
-            className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-[#F4F8FC] font-bold text-xs border border-white/10 flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>إضافة خريج يدوياً</span>
-          </button>
-
-          <button
-            onClick={signOutFirebase}
-            className="px-3.5 py-2.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-300 font-bold text-xs border border-red-500/30 flex items-center gap-1.5 cursor-pointer"
-            title="تسجيل الخروج"
-          >
-            <LogOut className="w-4 h-4" />
-            <span>خروج</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Admin Tabs */}
-      <div className="flex gap-2 border-b border-white/10 pb-3 overflow-x-auto text-xs font-bold no-print">
-        {canManageFinances && (
-          <button
-            onClick={() => setActiveAdminTab('scrub_students')}
-            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 cursor-pointer ${
-              activeAdminTab === 'scrub_students'
-                ? 'bg-[#35D6C5] text-[#10151C] shadow-md font-extrabold'
-                : 'bg-[#142638] text-[#E8EEF2] hover:text-white'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>
-              إدارة دفعات الطلاب وطلبة السكراب (
-              {scrubStudents.filter((s) => s.status === 'active').length})
-            </span>
-            {receiptSubmissions.filter((r) => r.status === 'pending_review').length > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-black text-[10px] font-black animate-pulse">
-                {receiptSubmissions.filter((r) => r.status === 'pending_review').length} وصل
-              </span>
-            )}
-          </button>
-        )}
-
-        {(isAdmin || isSuperAdmin || isModerator) && (
-          <button
-            onClick={() => setActiveAdminTab('ai_center')}
-            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 cursor-pointer ${
-              activeAdminTab === 'ai_center'
-                ? 'bg-[#35D6C5] text-[#10151C] shadow-md font-extrabold'
-                : 'bg-gradient-to-r from-[#142638] to-[#1a3149] text-[#35D6C5] hover:text-white border border-[#35D6C5]/40'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>مركز الذكاء الاصطناعي (6 مساعدين)</span>
-          </button>
-        )}
-
-        {(isAdmin || isSuperAdmin || canManageFinances) && (
-          <button
-            onClick={() => setActiveAdminTab('bulk_import')}
-            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 cursor-pointer ${
-              activeAdminTab === 'bulk_import'
-                ? 'bg-[#35D6C5] text-[#10151C] shadow-md font-extrabold'
-                : 'bg-[#142638] text-[#E8EEF2] hover:text-white border border-[#35D6C5]/30'
-            }`}
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>إضافة الطلاب جماعياً (ذكي)</span>
-          </button>
-        )}
-
-        {(isAdmin || isSuperAdmin || isModerator) && (
-          <button
-            onClick={() => setActiveAdminTab('complete_profiles')}
-            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 cursor-pointer ${
-              activeAdminTab === 'complete_profiles'
-                ? 'bg-[#35D6C5] text-[#10151C] shadow-md font-extrabold'
-                : 'bg-[#142638] text-[#E8EEF2] hover:text-white border border-[#D7B875]/30'
-            }`}
-          >
-            <GraduationCap className="w-3.5 h-3.5" />
-            <span>بيانات الطلاب (الملف الشامل والدفعات الـ 4)</span>
-          </button>
-        )}
-
-        {(isAdmin || isSuperAdmin || isModerator) && (
-          <button
-            onClick={() => setActiveAdminTab('financial_activity_center')}
-            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 cursor-pointer ${
-              activeAdminTab === 'financial_activity_center'
-                ? 'bg-[#35D6C5] text-[#10151C] shadow-md font-extrabold'
-                : 'bg-[#142638] text-[#E8EEF2] hover:text-white border border-emerald-500/30'
-            }`}
-          >
-            <Banknote className="w-3.5 h-3.5" />
-            <span>البيانات المالية والإدارية للمشرفين</span>
-          </button>
-        )}
-
-        {(isAdmin || isSuperAdmin || isModerator) && (
-          <button
-            onClick={() => setActiveAdminTab('three_tier_announcements')}
-            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 cursor-pointer ${
-              activeAdminTab === 'three_tier_announcements'
-                ? 'luxury-gold-gradient shadow-md font-extrabold'
-                : 'bg-[#091326] text-[#E5C365] hover:text-white border border-[#D4AF37]/40'
-            }`}
-          >
-            <MessageSquare className="w-3.5 h-3.5" />
-            <span>
-              مركز الإشعارات — Telegram (
-              {telegramSubscriptions.filter((s) => s.status === 'active').length})
-            </span>
-          </button>
-        )}
-
-        {canManageFinances && (
-          <button
-            onClick={() => setActiveAdminTab('financial_link_requests')}
-            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 ${
-              activeAdminTab === 'financial_link_requests'
-                ? 'bg-[#35D6C5] text-[#10151C] shadow-md font-extrabold'
-                : 'bg-[#142638] text-[#E8EEF2] hover:text-white'
-            }`}
-          >
-            <Link2 className="w-3.5 h-3.5" />
-            <span>طلبات ربط السجلات والدفعات المعلقة</span>
-            {financialLinkRequests.filter((r) => r.status === 'pending').length +
-              studentPayments.filter((p) => p.verificationStatus === 'pending').length >
-            0 ? (
-              <span className="w-5 h-5 rounded-full bg-amber-500 text-black text-[10px] font-black flex items-center justify-center animate-pulse">
-                {financialLinkRequests.filter((r) => r.status === 'pending').length +
-                  studentPayments.filter((p) => p.verificationStatus === 'pending').length}
-              </span>
-            ) : (
-              <span className="w-4 h-4 rounded-full bg-white/10 text-white text-[10px] flex items-center justify-center">
-                0
-              </span>
-            )}
-          </button>
-        )}
-
-        {(isAdmin || isModerator) && (
-          <button
-            onClick={() => {
-              setActiveAdminTab('site_analytics');
-              refreshSiteAnalytics();
-              refreshLoggedInUsers();
-            }}
-            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 cursor-pointer ${
-              activeAdminTab === 'site_analytics'
-                ? 'bg-[#35D6C5] text-[#10151C] shadow-md font-extrabold'
-                : 'bg-[#142638] text-[#E8EEF2] hover:text-white'
-            }`}
-          >
-            <Eye className="w-3.5 h-3.5" />
-            <span>إحصائيات الموقع ({siteAnalytics.totalVisits})</span>
-          </button>
-        )}
-
-        {(isAdmin || isModerator) && (
-          <button
-            onClick={() => {
-              setActiveAdminTab('logged_in_users');
-              refreshLoggedInUsers();
-            }}
-            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 ${
-              activeAdminTab === 'logged_in_users'
-                ? 'bg-[#35D6C5] text-[#10151C] shadow-md font-extrabold'
-                : 'bg-[#142638] text-[#E8EEF2] hover:text-white'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5" />
-            <span>إحصائيات الطلاب ({loggedInUsers.length})</span>
-          </button>
-        )}
-
-        {(isAdmin || isModerator) && (
-          <button
-            onClick={() => {
-              setActiveAdminTab('moderator_requests');
-              refreshModeratorRequests();
-            }}
-            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 ${
-              activeAdminTab === 'moderator_requests'
-                ? 'bg-[#35D6C5] text-[#10151C] shadow-md font-extrabold'
-                : 'bg-[#142638] text-[#E8EEF2] hover:text-white'
-            }`}
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>طلبات الإشراف</span>
-            {moderatorRequests.filter((r) => r.status === 'pending').length > 0 ? (
-              <span className="w-5 h-5 rounded-full bg-amber-500 text-black text-[10px] font-black flex items-center justify-center animate-pulse">
-                {moderatorRequests.filter((r) => r.status === 'pending').length}
-              </span>
-            ) : (
-              <span className="w-4 h-4 rounded-full bg-white/10 text-white text-[10px] flex items-center justify-center">
-                0
-              </span>
-            )}
-          </button>
-        )}
-
-        {(isAdmin || isModerator) && (
-          <button
-            onClick={() => {
-              setActiveAdminTab('supervisors_management');
-              refreshSupervisors();
-            }}
-            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 ${
-              activeAdminTab === 'supervisors_management'
-                ? 'bg-[#35D6C5] text-[#10151C] shadow-md font-extrabold'
-                : 'bg-[#142638] text-[#E8EEF2] hover:text-white'
-            }`}
-          >
-            <ShieldAlert className="w-3.5 h-3.5" />
-            <span>إدارة المشرفين ({supervisors.length})</span>
-          </button>
-        )}
-
-        {canManageFinances && (
-          <button
-            onClick={() => setActiveAdminTab('overview')}
-            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 ${
-              activeAdminTab === 'overview'
-                ? 'bg-[#35D6C5] text-[#10151C] shadow-md'
-                : 'bg-[#142638] text-[#E8EEF2] hover:text-white'
-            }`}
-          >
-            <span>نظرة عامة ومؤشرات</span>
-          </button>
-        )}
-
-        {isAdmin && (
-          <button
-            onClick={() => setActiveAdminTab('pending_requests')}
-            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 ${
-              activeAdminTab === 'pending_requests'
-                ? 'bg-[#35D6C5] text-[#10151C] shadow-md font-bold'
-                : 'bg-[#142638] text-[#E8EEF2] hover:text-white'
-            }`}
-          >
-            <UserCheck className="w-3.5 h-3.5" />
-            <span>طلبات التسجيل السحابية المعلقة</span>
-            {pendingRegistrationRequests.length > 0 ? (
-              <span className="w-5 h-5 rounded-full bg-amber-500 text-black text-[10px] font-black flex items-center justify-center animate-pulse">
-                {pendingRegistrationRequests.length}
-              </span>
-            ) : (
-              <span className="w-4 h-4 rounded-full bg-white/10 text-white text-[10px] flex items-center justify-center">
-                0
-              </span>
-            )}
-          </button>
-        )}
-
-        {canManageFinances && (
-          <button
-            onClick={() => setActiveAdminTab('graduates')}
-            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 ${
-              activeAdminTab === 'graduates'
-                ? 'bg-[#35D6C5] text-[#10151C] shadow-md'
-                : 'bg-[#142638] text-[#E8EEF2] hover:text-white'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5" />
-            <span>الخريجون والصلاحيات ({totalRegistered})</span>
-            {pendingRequests > 0 && (
-              <span className="w-5 h-5 rounded-full bg-amber-500 text-black text-[10px] font-black flex items-center justify-center">
-                {pendingRequests}
-              </span>
-            )}
-          </button>
-        )}
-
-        {canManageFinances && (
-          <button
-            onClick={() => setActiveAdminTab('payments')}
-            className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 ${
-              activeAdminTab === 'payments'
-                ? 'bg-[#35D6C5] text-[#10151C] shadow-md'
-                : 'bg-[#142638] text-[#E8EEF2] hover:text-white'
-            }`}
-          >
-            <CreditCard className="w-3.5 h-3.5" />
-            <span>المقبوضات والوصولات ({payments.length})</span>
-          </button>
-        )}
-
-        <button
-          onClick={() => setActiveAdminTab('event_config')}
-          className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 ${
-            activeAdminTab === 'event_config'
-              ? 'bg-[#35D6C5] text-[#10151C] shadow-md'
-              : 'bg-[#142638] text-[#E8EEF2] hover:text-white'
-          }`}
-        >
-          <Settings className="w-3.5 h-3.5" />
-          <span>إعدادات الحفلات والعداد التنازلي</span>
-        </button>
-
-        <button
-          onClick={() => setActiveAdminTab('media')}
-          className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 ${
-            activeAdminTab === 'media'
-              ? 'bg-[#21D4C2] text-black shadow-md'
-              : 'bg-[#101827] text-[#929BAA] hover:text-white'
-          }`}
-        >
-          <Image className="w-3.5 h-3.5" />
-          <span>المعرض والوسائط</span>
-          {pendingMediaSubmissions.length > 0 && (
-            <span className="w-5 h-5 rounded-full bg-red-500 text-white text-[10px] font-black flex items-center justify-center">
-              {pendingMediaSubmissions.length}
-            </span>
-          )}
-        </button>
-
-        <button
-          onClick={() => setActiveAdminTab('announcements')}
-          className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 ${
-            activeAdminTab === 'announcements'
-              ? 'bg-[#21D4C2] text-black shadow-md'
-              : 'bg-[#101827] text-[#929BAA] hover:text-white'
-          }`}
-        >
-          <Bell className="w-3.5 h-3.5" />
-          <span>الإعلانات ({announcements.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveAdminTab('music_library')}
-          className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 ${
-            activeAdminTab === 'music_library'
-              ? 'bg-[#35D6C5] text-[#10151C] shadow-md font-extrabold'
-              : 'bg-[#142638] text-[#E8EEF2] hover:text-white'
-          }`}
-        >
-          <Music className="w-3.5 h-3.5 text-current" />
-          <span>مكتبة الأغاني والموسيقى</span>
-        </button>
-
-        <button
-          onClick={() => setActiveAdminTab('audit')}
-          className={`px-4 py-2 rounded-xl transition-all shrink-0 flex items-center gap-1.5 ${
-            activeAdminTab === 'audit'
-              ? 'bg-[#21D4C2] text-black shadow-md'
-              : 'bg-[#101827] text-[#929BAA] hover:text-white'
-          }`}
-        >
-          <span>سجل التدقيق (Audit)</span>
-        </button>
-      </div>
-
-      {/* TAB: SCRUB PARTY STUDENT MANAGEMENT SYSTEM (46+ ROSTER) */}
+      <section className="panel">
+       <div className="sectionHeading"><h1>إدارة الدفعة</h1><button onClick={signOutFirebase}>خروج</button></div>
+       {canManageFinances && <div className="actions">
+        <button className="quiet" onClick={()=>setActiveAdminTab('scrub_students')}>{scrubStudents.filter(s=>s.status==='active').length} طالب مسجّل</button>
+        <button className="quiet" onClick={()=>setActiveAdminTab('financial_link_requests')}>طلبات ربط السجلات</button>
+        {isSuperAdmin&&<><button className="quiet" onClick={()=>setShowAddGradModal(true)}>إضافة خريج</button><button className="quiet" onClick={()=>{setPayTargetMode('advance');setShowPayModal(true)}}>تسجيل عربون</button>
+        <button className="quiet" onClick={()=>{setPayTargetMode('existing');setShowPayModal(true)}}>تسجيل دفعة</button></>}
+       </div>}
+       <label>القسم الحالي
+       <select value={activeAdminTab} onChange={async e=>{
+         const tab=e.target.value as typeof activeAdminTab;
+         setActiveAdminTab(tab);
+         if(tab==='site_analytics')refreshSiteAnalytics();
+         if(['supervisors_management','logged_in_users','moderator_requests'].includes(tab))await Promise.all([refreshLoggedInUsers(),refreshModeratorRequests(),refreshSupervisors()]);
+       }}>
+       {(canManageFinances) && <option value="scrub_students">سجل الطلبة</option>}
+       {(isModerator) && <option value="ai_center">مساعد الإدارة</option>}
+       {(isSuperAdmin) && <option value="bulk_import">استيراد الطلبة</option>}
+       {(isSuperAdmin) && <option value="complete_profiles">ملفات الطلبة</option>}
+       {(canManageFinances) && <option value="financial_activity_center">التقارير المالية</option>}
+       {(isModerator) && <option value="three_tier_announcements">إعلانات وتليجرام</option>}
+       {(canManageFinances) && <option value="financial_link_requests">طلبات الربط</option>}
+       {(isSuperAdmin) && <option value="site_analytics">الزيارات</option>}
+       {(isSuperAdmin) && <option value="logged_in_users">الحسابات</option>}
+       {(isSuperAdmin) && <option value="moderator_requests">طلبات الإشراف</option>}
+       {(isSuperAdmin) && <option value="supervisors_management">الصلاحيات</option>}
+       {(canManageFinances) && <option value="overview">الملخّص المالي</option>}
+       {(isSuperAdmin) && <option value="pending_requests">طلبات التسجيل</option>}
+       {(isSuperAdmin) && <option value="graduates">الخريجون</option>}
+       {(canManageFinances) && <option value="payments">الدفعات</option>}
+       {(isSuperAdmin) && <option value="event_config">إعدادات الحفل</option>}
+       {(isSuperAdmin) && <option value="media">الصور</option>}
+       {(isSuperAdmin) && <option value="announcements">الإعلانات</option>}
+       {(isSuperAdmin) && <option value="music_library">الموسيقى</option>}
+       {(isSuperAdmin) && <option value="audit">سجل النشاط</option>}
+       </select></label>
+       {isSuperAdmin&&activeAdminTab==='supervisors_management'&&<p>راجع حسابات المشرفين السابقة واحفظ صلاحيات كل مشرف موثوق لتفعيل وصوله في النسخة الجديدة.</p>}
+      </section>
       {activeAdminTab === 'scrub_students' && <ScrubStudentManagementSection />}
 
       {/* MASTER AI CENTER: 6 SPECIALIZED ASSISTANTS */}
@@ -3989,7 +3625,7 @@ export const AdminDashboard: React.FC = () => {
                       onChange={(e) => setEditOfficialGradCountdownEnabled(e.target.checked)}
                       className="w-4 h-4 accent-[#35D6C5] rounded"
                     />
-                    <span>تفعيل عداد التخرج الرسمي</span>
+                    <span>تفعيل عداد التخرج الرسمي</span></label><label>بداية يوم التخرج في بغداد<input type="date" value={gradDay} onChange={e=>{changeDay(e.target.value);setEditOfficialDate(e.target.value.split("-").reverse().join("/"))}}/>
                   </label>
                   <label className="flex items-center gap-2 cursor-pointer text-xs text-[#D6B777]">
                     <input

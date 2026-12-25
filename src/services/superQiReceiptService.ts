@@ -1,13 +1,15 @@
+import {platformCache as localStorage} from '../platform/cache';
+import {platformFetch} from '../services/api';
 import {
   collection,
   doc,
   getDoc,
   getDocs,
   onSnapshot,
-  setDoc,
+  setDoc, writeBatch,
   updateDoc,
 } from 'firebase/firestore';
-import { db, BOOTSTRAP_ADMIN_EMAIL } from './firebase';
+import { auth, db, BOOTSTRAP_ADMIN_EMAIL } from './firebase';
 import {
   FinancialSettlementRecord,
   PaymentEventTarget,
@@ -204,8 +206,7 @@ export async function updateSupervisorPermissionsBySiteManager(params: {
 
   const normalized = normalizePermissionsObject(params.permissions, false);
   const map = getSavedSupervisorPermissionsMap();
-  map[params.targetUserId] = normalized;
-  saveSupervisorPermissionsMap(map);
+
 
   const nowIso = new Date().toISOString();
   try {
@@ -214,7 +215,7 @@ export async function updateSupervisorPermissionsBySiteManager(params: {
       {
         fullName: params.targetName,
         email: params.targetEmail || '',
-        role: 'moderator',
+        role: 'moderator', reviewedV2:true,
         permissions: normalized,
         updatedAt: nowIso,
         permissionsUpdatedBy: params.actorName,
@@ -222,8 +223,10 @@ export async function updateSupervisorPermissionsBySiteManager(params: {
       { merge: true }
     );
   } catch (err) {
-    console.warn('[updateSupervisorPermissionsBySiteManager] Firestore warning:', err);
+    return {success:false,message:'تعذّر حفظ الصلاحيات. راجع اتصالك وصلاحية الحساب.'};
   }
+  map[params.targetUserId] = normalized;
+  saveSupervisorPermissionsMap(map);
 
   const grantedList = SUPERVISOR_PERMISSION_META.filter(
     (m) => normalized[m.key]
@@ -637,18 +640,18 @@ export async function analyzeReceiptImageWithAI(params: {
     cleanSubmittedRef.length >= 4 && normalizedRefs.has(cleanSubmittedRef.toLowerCase());
 
   try {
-    const response = await fetch('/api/receipts/analyze', {
+    const response = await platformFetch('/api/receipts/analyze', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         imageBase64: params.imageDataUrl,
         mimeType: params.mimeType,
         expectedAmountIQD: params.expectedAmountIQD,
-        studentName: params.studentName,
+
         submittedReference: cleanSubmittedRef,
         submittedDate: params.submittedDate || '',
         expectedRecipientCard: SUPERQI_RECIPIENT_CARD_NUMBER,
-        existingReferences: params.existingReferences,
+        existingReferences: isDupRef ? [cleanSubmittedRef] : [],
         isDuplicateImageHash: params.isDuplicateImageHash,
       }),
     });
@@ -779,6 +782,7 @@ export async function submitSuperQiReceiptRequest(params: {
   studentName: string;
   submittedRawName: string;
   identityConfirmed: boolean;
+  requestAnalysis?: boolean;
   submitterUid?: string;
   submitterEmail?: string;
   eventTarget?: PaymentEventTarget;
@@ -794,6 +798,7 @@ export async function submitSuperQiReceiptRequest(params: {
   message: string;
   submission?: PaymentReceiptSubmission;
 }> {
+  if(!auth.currentUser || auth.currentUser.uid!==params.submitterUid || !Number.isSafeInteger(params.amountIQD))return {success:false,message:'تحقق من تسجيل الدخول والمبلغ.'};
   const cleanName = params.studentName.trim();
   if (!cleanName || cleanName.length < 2) {
     return {
@@ -853,15 +858,10 @@ export async function submitSuperQiReceiptRequest(params: {
     createdAt: nowIso,
   };
 
-  saveLocalPrivateVaultItem(vaultItem);
-  try {
-    await setDoc(doc(db, 'private_receipt_vault', vaultReceiptId), vaultItem);
-  } catch (err) {
-    console.warn('[submitSuperQiReceiptRequest] vault write notice:', err);
-  }
-
+  if(encryptedPayload.length>990000) return {success:false,message:'حجم الصورة بعد التجهيز كبير. جرّب صورة أصغر.'};
+  if(isDuplicateImageHash) return {success:false,message:'سبق تقديم هذه الصورة. راجع حالة الوصل في سجلك.'};
   // 2. Run AI Receipt Analysis (stored on submission metadata for authorized supervisors only)
-  const aiAnalysis = await analyzeReceiptImageWithAI({
+  const aiAnalysis = params.requestAnalysis ? await analyzeReceiptImageWithAI({
     imageDataUrl: prepared.normalizedDataUrl,
     mimeType: prepared.mimeType || 'image/jpeg',
     expectedAmountIQD: amount,
@@ -872,7 +872,7 @@ export async function submitSuperQiReceiptRequest(params: {
     isDuplicateImageHash,
     imageWidth: prepared.width,
     imageHeight: prepared.height,
-  });
+  }) : undefined;
 
   const cleanRef = (params.transactionReference || '').trim();
   const idempotencyKey = `sqi-idem-${params.studentId}-${cleanRef || prepared.sha256.slice(0, 16)}-${amount}`;
@@ -899,21 +899,19 @@ export async function submitSuperQiReceiptRequest(params: {
     imageSha256: prepared.sha256,
     status: 'pending_review',
     idempotencyKey,
+    analysisConsent:params.requestAnalysis===true,
     aiAnalysis,
     createdAt: nowIso,
     updatedAt: nowIso,
   };
 
-  const currentLocal = getLocalReceiptSubmissions();
-  saveLocalReceiptSubmissions([submission, ...currentLocal]);
-
   try {
-    const cleanSub = Object.fromEntries(
-      Object.entries(submission).filter(([_, v]) => v !== undefined)
-    );
-    await setDoc(doc(db, 'payment_receipt_submissions', submission.id), cleanSub);
-  } catch (err) {
-    console.warn('[submitSuperQiReceiptRequest] Firestore submission write notice:', err);
+    const batch=writeBatch(db);
+    batch.set(doc(db,'private_receipt_vault',vaultReceiptId),vaultItem);
+    batch.set(doc(db,'payment_receipt_submissions',submission.id),Object.fromEntries(Object.entries(submission).filter(([,v])=>v!==undefined)));
+    await batch.commit();
+  } catch {
+    return {success:false,message:'تعذّر حفظ الوصل. تحقّق من الاتصال ثم أعد المحاولة.'};
   }
 
   return {

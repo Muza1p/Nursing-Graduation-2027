@@ -1,3 +1,4 @@
+import {platformCache as localStorage} from '../platform/cache';
 import {
   collection,
   doc,
@@ -6,7 +7,7 @@ import {
   updateDoc,
   deleteDoc,
   onSnapshot,
-  query,
+  query,where,or,
   orderBy,
   arrayUnion,
 } from 'firebase/firestore';
@@ -202,7 +203,10 @@ export function subscribeToNotifications(
 ): () => void {
   try {
     const unsub = onSnapshot(
-      collection(db, 'notifications'),
+      query(collection(db,'notifications'),or(
+        where('targetAudience','in',isStaff?['all','admins']:['all']),
+        where('targetUserId','==',userId||'guest_user')
+      )),
       (snapshot) => {
         const cloudNotifs = snapshot.docs.map(
           (d) => ({ id: d.id, ...d.data() } as AppNotification)

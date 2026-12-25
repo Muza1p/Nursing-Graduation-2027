@@ -1,3 +1,6 @@
+import {lookupRoster} from '../services/rosterClient';
+import {balance} from '../platform/ledger';
+import {approveOnce} from '../platform/transaction';
 import React, {
   createContext,
   useContext,
@@ -50,7 +53,7 @@ import {
   isFirebaseConfigured,
   mapFirebaseAuthErrorToArabic,
   signInWithGoogleDirectOAuth,
-  getPersistedVerifiedAuthUser,
+
   clearPersistedVerifiedAuthUser,
   registerWithEmailPassword,
   signInWithEmailPassword,
@@ -86,8 +89,6 @@ import { sendAppNotification } from '../services/notificationService';
 import {
   ScrubStudentStorage,
   importOfficial46ScrubStudents,
-  syncScrubRosterFromFirestore,
-  pushLocalScrubRosterToFirestore,
   recalculateStudentFinancials,
   normalizeArabicName,
   checkNameSimilarity,
@@ -158,7 +159,7 @@ import {
   doc,
   getDoc,
   getDocs,
-  onSnapshot,
+  onSnapshot, query, where, runTransaction,
   setDoc,
   updateDoc,
   writeBatch,
@@ -166,6 +167,9 @@ import {
 
 export type PageRoute =
   | 'home'
+  | 'study'
+  | 'community'
+  | 'assistant'
   | 'events'
   | 'scrub_night'
   | 'official_grad'
@@ -461,6 +465,7 @@ interface AppContextType {
   financialLinkRequests: FinancialLinkRequest[];
   submitFinancialLinkRequest: (params: {
     targetScrubStudentId: string;
+    searchName:string;
     phone?: string;
     institutionalStudentId?: string;
     note?: string;
@@ -521,6 +526,7 @@ interface AppContextType {
     studentName: string;
     submittedRawName: string;
     identityConfirmed: boolean;
+    requestAnalysis?: boolean;
     eventTarget?: PaymentEventTarget;
     amountIQD: number;
     transactionReference?: string;
@@ -743,10 +749,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [receiptSubmissions, setReceiptSubmissions] = useState<
     PaymentReceiptSubmission[]
-  >(() => getLocalReceiptSubmissions());
+  >([]);
   const [financialSettlements, setFinancialSettlements] = useState<
     FinancialSettlementRecord[]
-  >(() => getLocalFinancialSettlements());
+  >([]);
   const inFlightReceiptApprovalRef = useRef<Set<string>>(new Set());
 
   // Record a real website visit on initial load & subscribe to real-time analytics, receipts, and settlements
@@ -755,22 +761,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const unsubAnalytics = subscribeToSiteAnalytics((updated) => {
       setSiteAnalytics(updated);
     });
-    const unsubReceipts = subscribeToReceiptSubmissions((updated) => {
-      setReceiptSubmissions(updated);
-    });
-    const unsubSettlements = subscribeToFinancialSettlements((updated) => {
-      setFinancialSettlements(updated);
-    });
-    return () => {
-      unsubAnalytics();
-      unsubReceipts();
-      unsubSettlements();
-    };
+    return () => unsubAnalytics();
   }, []);
 
   // Current session user
-  const [currentUserId, setCurrentUserId] = useState<string | null>(() =>
-    LocalStorageManager.getCurrentUserId()
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null
   );
 
   // Firebase Auth & Workflow state
@@ -872,6 +867,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const taskPromise = (async (): Promise<PageRoute> => {
         // Resolve admin role from bootstrap email/phone OR Firestore /admins/{uid}
         const adminRole = await resolveUserAdminRole(user);
+        if(auth.currentUser?.uid!==user.uid)return 'home';
         setResolvedAdminRole(adminRole);
 
         // Record or update this user in /user_accounts/{uid} so the admin sees all logged-in accounts
@@ -910,29 +906,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             setPendingRegistrationRequests(
               allReqs.filter(
                 (r) =>
-                  r.status === 'pending' &&
-                  !r.fullName.includes('حسين عبدالله جاسم') &&
-                  !r.fullName.includes('حسين عبد الله جاسم')
+                  r.status === 'pending'
               )
             );
           } catch (e) {
             console.warn('Error fetching pending registration requests:', e);
-          }
-
-          try {
-            const synced = await syncScrubRosterFromFirestore();
-            if (synced && synced.students.length > 0) {
-              setScrubStudents(synced.students);
-              setStudentPayments(synced.studentPayments);
-            } else {
-              const localStus = ScrubStudentStorage.getStudents();
-              const localPays = ScrubStudentStorage.getStudentPayments();
-              if (localStus.length > 0) {
-                await pushLocalScrubRosterToFirestore(localStus, localPays);
-              }
-            }
-          } catch (e) {
-            console.warn('Error syncing scrub students with Firestore:', e);
           }
 
           return 'admin_dashboard';
@@ -943,9 +921,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         try {
           const fetchedGrad = await getGraduateDoc(user.uid);
           if (
-            fetchedGrad &&
-            !fetchedGrad.fullName.includes('حسين عبدالله جاسم') &&
-            !fetchedGrad.fullName.includes('حسين عبد الله جاسم')
+            fetchedGrad
           ) {
             gradDoc = fetchedGrad;
           }
@@ -974,9 +950,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         try {
           const myReq = await getStudentRegistrationRequest(user.uid);
           if (
-            myReq &&
-            !myReq.fullName.includes('حسين عبدالله جاسم') &&
-            !myReq.fullName.includes('حسين عبد الله جاسم')
+            myReq
           ) {
             setMyRegistrationRequest(myReq);
           } else {
@@ -1023,42 +997,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     []
   );
 
-  // Automatic Initial Import of the 244 Official Nursing Stage 2 Morning Students & Public Cloud Sync
-  useEffect(() => {
-    const existingList = ScrubStudentStorage.getStudents();
-    const existingPays = ScrubStudentStorage.getStudentPayments();
-
-    const initializeRoster = async () => {
-      // 1. Try syncing latest admin-saved student records & payments from Firestore (automatically merges 244 if < 244)
-      const cloudSynced = await syncScrubRosterFromFirestore();
-      if (cloudSynced && cloudSynced.students.length > 0) {
-        setScrubStudents(cloudSynced.students);
-        setStudentPayments(cloudSynced.studentPayments);
-        return;
-      }
-
-      // 2. Otherwise ensure all 244 official student records are initialized locally and merged with existing records
-      const activeCount = existingList.filter((s) => s.status === 'active').length;
-      if (
-        !ScrubStudentStorage.isInitialImportDone() ||
-        existingList.length === 0 ||
-        activeCount < 244
-      ) {
-        const report = await importOfficial46ScrubStudents({
-          existingStudents: existingList,
-          existingPayments: existingPays,
-          existingGraduates: LocalStorageManager.getGraduates(),
-          actorName: 'النظام الآلي — استيراد الدفعة المعتمد (244 طالباً)',
-        });
-        setScrubStudents(report.students);
-        setStudentPayments(report.studentPayments);
-        setAuditLogs(LocalStorageManager.getAuditLogs());
-      }
-    };
-
-    initializeRoster();
-  }, []);
-
   // Test connection and load cloud eventConfig on mount without overriding fixed countdown defaults
   useEffect(() => {
     testFirestoreConnection();
@@ -1078,6 +1016,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setEventConfig((prev) => ({
             ...prev,
             ...cloudCfg,
+        ...(!cloudCfg.officialGradCountdownDate && (!cloudCfg.officialGraduationDate || cloudCfg.officialGraduationDate.startsWith('قريب')) && (!cloudCfg.officialGraduationStatus || cloudCfg.officialGraduationStatus==='coming_soon') ? {
+          officialGraduationDate:DEFAULT_CONFIG.officialGraduationDate,officialGradCountdownEnabled:true,officialGradCountdownDate:DEFAULT_CONFIG.officialGradCountdownDate,officialGraduationStatus:DEFAULT_CONFIG.officialGraduationStatus,
+        }:{}),
             brandName: isOldCloudBrandName ? DEFAULT_CONFIG.brandName : cloudCfg.brandName!,
             brandSubtitle: isOldCloudSubtitle ? DEFAULT_CONFIG.brandSubtitle : cloudCfg.brandSubtitle!,
             aboutSiteText: cloudCfg.aboutSiteText?.trim() || prev.aboutSiteText || DEFAULT_CONFIG.aboutSiteText,
@@ -1141,6 +1082,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (user) {
+        setResolvedAdminRole(null);
         setFirebaseUser(user);
         setFirebaseAuthLoading(false);
         const hadPendingRedirect =
@@ -1153,15 +1095,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           shouldNavigate: hadPendingRedirect,
         });
       } else {
-        const persistedVerified = getPersistedVerifiedAuthUser();
-        if (persistedVerified) {
-          setFirebaseUser(persistedVerified);
-          setFirebaseAuthLoading(false);
-          await processAuthenticatedFirebaseUser(persistedVerified, {
-            shouldNavigate: false,
-          });
-          return;
-        }
+        setCurrentUserId(null);
         setFirebaseUser(null);
         setFirebaseAuthLoading(false);
         processedAuthSessionRef.current = null;
@@ -1176,7 +1110,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const matchedGraduateUser =
     graduates.find(
-      (g) => g.id === currentUserId || (firebaseUser && g.id === firebaseUser.uid)
+      (g) => !!firebaseUser && g.id === firebaseUser.uid
     ) || null;
   const matchedLoggedInAccount = firebaseUser
     ? loggedInUsers.find((u) => u.uid === firebaseUser.uid) || null
@@ -1187,8 +1121,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (s) =>
           s.status === 'active' &&
           s.isLinkedToAccount &&
-          (s.linkedUserId === activeSessionUid ||
-            (matchedGraduateUser && s.id === matchedGraduateUser.linkedScrubStudentId))
+          s.linkedUserId === activeSessionUid
       )
     : undefined;
 
@@ -1234,7 +1167,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...matchedGraduateUser,
         status: 'approved',
         linkedScrubStudentId:
-          linkedScrubRecord?.id || matchedGraduateUser.linkedScrubStudentId,
+          linkedScrubRecord?.id,
         scrubDueIQD:
           linkedScrubRecord?.totalFeeIQD ??
           matchedGraduateUser.scrubDueIQD ??
@@ -1326,14 +1259,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         resolvedAdminRole === 'gallery_moderator' ||
         resolvedAdminRole === 'notification_manager')
   );
-  const canManageFinances = Boolean(
-    firebaseUser &&
-      (isSuperAdmin ||
-        resolvedAdminRole === 'super_admin' ||
-        resolvedAdminRole === 'moderator' ||
-        resolvedAdminRole === 'finance_manager' ||
-        resolvedAdminRole === 'admin')
-  );
+  const [verifiedRights, setRights] = useState<{uid:string,permissions:SupervisorPermissions}|null>(null);
+  useEffect(()=>{
+    setRights(null);
+    if(!firebaseUser || isSuperAdmin)return;
+    return onSnapshot(doc(db,'admins',firebaseUser.uid), snap=>{
+      const data=snap.data();
+      if(auth.currentUser?.uid!==firebaseUser.uid || snap.metadata.fromCache)return;
+      if(!data?.reviewedV2 || !['admin','moderator','finance_manager','event_manager','gallery_moderator','notification_manager'].includes(data.role)){
+        setResolvedAdminRole(null);setRights(null);return;
+      }
+      setResolvedAdminRole(data.role);
+      setRights({uid:firebaseUser.uid,permissions:{...NO_SUPERVISOR_PERMISSIONS,...data.permissions}});
+    },()=>{setRights(null);setResolvedAdminRole(null)});
+  },[firebaseUser?.uid,isSuperAdmin]);
+  const myPermissions = isSuperAdmin ? DEFAULT_SUPER_ADMIN_PERMISSIONS :
+    verifiedRights && verifiedRights.uid===firebaseUser?.uid ? verifiedRights.permissions : NO_SUPERVISOR_PERMISSIONS;
+  const canManageFinances = isSuperAdmin || (isModerator && myPermissions.view_payments_list===true);
   const canManageContent = isModerator;
 
   const actorDisplayName =
@@ -1342,19 +1284,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     firebaseUser?.email ||
     'مصطفى علي حسون (مدير النظام)';
 
-  const myPermissions: SupervisorPermissions = React.useMemo(() => {
-    if (isSuperAdmin) {
-      return { ...DEFAULT_SUPER_ADMIN_PERMISSIONS };
+  useEffect(()=>{
+    setReceiptSubmissions([]);setFinancialSettlements([]);setActiveReceipt(null);
+    if(!firebaseUser)return;
+    const all=canManageFinances && myPermissions.view_financial_receipts;
+    const receipts=collection(db,'payment_receipt_submissions');
+    const off=onSnapshot(all?receipts:query(receipts,where('submitterUid','==',firebaseUser.uid)),snap=>{
+      if(!snap.metadata.fromCache)setReceiptSubmissions(snap.docs.map(d=>({...d.data(),id:d.id} as PaymentReceiptSubmission)).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)));
+    },()=>setReceiptSubmissions([]));
+    const offSettle=canManageFinances?subscribeToFinancialSettlements(setFinancialSettlements):undefined;
+    return ()=>{off();offSettle?.()};
+  },[firebaseUser?.uid,canManageFinances,myPermissions.view_financial_receipts]);
+
+  const [linked, setLinked]=useState<{uid:string, students:ScrubStudent[], payments:StudentPayment[]}|null>(null);
+  // Keep the original local roster. Merge server records by document ID only after authentication.
+  useEffect(()=>{
+    if(!firebaseUser)return;
+    const uid=firebaseUser.uid;
+    setLinked(null);
+    if(!canManageFinances){
+      const own=(name:string,key:'students'|'payments')=>onSnapshot(query(collection(db,name),where('linkedUserId','==',uid)),snap=>{
+        if(snap.metadata.fromCache||snap.metadata.hasPendingWrites||auth.currentUser?.uid!==uid)return;
+        const rows=snap.docs.map(d=>({...d.data(),id:d.id}));
+        setLinked(prev=>({...((prev?.uid===uid&&prev)||{uid,students:[],payments:[]}),[key]:rows}));
+      },()=>setLinked(null));
+      const offStudents=own('scrub_students','students'),offPayments=own('student_payments','payments');
+      return ()=>{offStudents();offPayments()};
     }
-    if (!isModerator && !isAdmin) {
-      return { ...NO_SUPERVISOR_PERMISSIONS };
-    }
-    const uid = firebaseUser?.uid || currentUser?.id || '';
-    const supRecord = supervisors.find((s) => s.userId === uid);
-    const localMap = getSavedSupervisorPermissionsMap();
-    const rawPerms = supRecord?.permissions || localMap[uid] || null;
-    return normalizePermissionsObject(rawPerms, false);
-  }, [isSuperAdmin, isModerator, isAdmin, firebaseUser?.uid, currentUser?.id, supervisors]);
+    const scoped=(name:string)=>collection(db,name);
+    const watch=<T extends {id:string},>(name:string,save:React.Dispatch<React.SetStateAction<T[]>>)=>
+      onSnapshot(scoped(name),snap=>{
+        if(snap.metadata.fromCache||snap.metadata.hasPendingWrites||snap.empty)return;
+        save(prev=>{const rows=new Map(prev.map(row=>[row.id,row]));
+          snap.docs.forEach(d=>rows.set(d.id,{...rows.get(d.id),...d.data(),id:d.id} as T));return [...rows.values()]});
+      },()=>{});
+    const a=watch('scrub_students',setScrubStudents),b=watch('student_payments',setStudentPayments);
+    return ()=>{a();b()};
+  },[firebaseUser?.uid,canManageFinances]);
+
+  const visibleRoster=React.useMemo(()=>{
+    if(!firebaseUser)return [];
+    if(canManageFinances)return scrubStudents;
+    return (linked?.students||[]).filter(s=>s.linkedUserId===firebaseUser.uid&&s.isLinkedToAccount);
+  },[scrubStudents,linked,canManageFinances,firebaseUser?.uid]);
 
   // Sync state changes with LocalStorage
   useEffect(() => {
@@ -1467,24 +1439,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const latest = await fetchSiteAnalyticsSnapshot();
     setSiteAnalytics(latest);
   };
-
-  // Auto-run 46-name reconciliation once on initial student load so the report and any missing names are immediately ready
-  const initial46ReconciledRef = useRef<boolean>(false);
-  useEffect(() => {
-    if (!initial46ReconciledRef.current && scrubStudents.length >= 244) {
-      initial46ReconciledRef.current = true;
-      reconcileAndImportSubmitted46Names({
-        existingStudents: scrubStudents,
-        existingPayments: studentPayments,
-        actorName: 'النظام الآلي — مراجعة قائمة الـ 46 طالباً',
-      }).then((res) => {
-        if (res.students.length !== scrubStudents.length) {
-          setScrubStudents(res.students);
-        }
-        setReconciliation46Report(res.report);
-      });
-    }
-  }, [scrubStudents.length]);
 
   const importCustomStudentsList = async (
     entries: Array<{
@@ -2721,7 +2675,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       phone?: string;
     }
   ) => {
-    if (!canManageFinances) {
+    if (!canManageFinances || !myPermissions.manage_students) {
       return {
         success: false,
         message: 'غير مصرح لك بربط سجلات الطلبة بحسابات المستخدمين.',
@@ -2767,32 +2721,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       p.studentId === studentId ? { ...p, linkedUserId: targetUser.userId } : p
     );
 
-    setScrubStudents((prev) =>
-      prev.map((s) => (s.id === studentId ? updatedStudent : s))
-    );
+    try {
+      await runTransaction(db,async tx=>{
+        const ref=doc(db,'scrub_students',studentId);
+        const snapshot=await tx.get(ref);
+        const existing=snapshot.data();
+        if(existing?.linkedUserId && existing.linkedUserId!==targetUser.userId)throw Error('already linked');
+        if(!existing){
+          if(!isSuperAdmin)throw Error('needs import');
+          tx.set(ref,Object.fromEntries(Object.entries(updatedStudent).filter(([,v])=>v!==undefined)));
+        }else{
+          tx.update(ref,{isLinkedToAccount:true,linkedUserId:targetUser.userId,linkedUserName:targetUser.fullName,linkedUserEmail:targetUser.email,linkedBy:actorDisplayName,linkedAt:nowIso,updatedAt:nowIso});
+        }
+        for(const p of updatedPayments.filter(p=>p.studentId===studentId)){
+          tx.set(doc(db,'student_payments',p.id),Object.fromEntries(Object.entries(p).filter(([,v])=>v!==undefined)),{merge:true});
+        }
+      });
+    } catch {return {success:false,message:'تعذر توثيق الربط. تأكد من السجل والصلاحيات والاتصال.'}}
+    setScrubStudents(prev=>prev.map(s=>s.id===studentId?updatedStudent:s));
     setStudentPayments(updatedPayments);
     syncLinkedGraduateBalance(updatedStudent);
-
-    if (auth.currentUser) {
-      try {
-        const cleanStu = Object.fromEntries(
-          Object.entries(updatedStudent).filter(([_, v]) => v !== undefined)
-        );
-        await setDoc(doc(db, 'scrub_students', studentId), cleanStu, {
-          merge: true,
-        });
-        for (const p of updatedPayments.filter((x) => x.studentId === studentId)) {
-          const cleanPay = Object.fromEntries(
-            Object.entries(p).filter(([_, v]) => v !== undefined)
-          );
-          await setDoc(doc(db, 'student_payments', p.id), cleanPay, {
-            merge: true,
-          });
-        }
-      } catch (e) {
-        console.warn('Firestore linkStudentToAccount sync notice:', e);
-      }
-    }
 
     await recordSystemAuditLog({
       action: 'ربط موثق لسجل طالب بحساب مستخدم',
@@ -2840,21 +2788,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       p.studentId === studentId ? { ...p, linkedUserId: undefined } : p
     );
 
-    setScrubStudents((prev) =>
-      prev.map((s) => (s.id === studentId ? updatedStudent : s))
-    );
+    try {
+      const batch=writeBatch(db);
+      batch.update(doc(db,'scrub_students',studentId),{isLinkedToAccount:false,linkedUserId:null,linkedUserEmail:null,linkedUserName:null,linkedAt:null,linkedBy:null,updatedAt:nowIso});
+      studentPayments.filter(p=>p.studentId===studentId).forEach(p=>batch.update(doc(db,'student_payments',p.id),{linkedUserId:null}));
+      await batch.commit();
+    } catch {return {success:false,message:'تعذّر فك الارتباط. لم تُحفظ التغييرات.'}}
+    setScrubStudents(prev=>prev.map(s=>s.id===studentId?updatedStudent:s));
     setStudentPayments(updatedPayments);
-
-    if (auth.currentUser) {
-      try {
-        const cleanStu = Object.fromEntries(
-          Object.entries(updatedStudent).filter(([_, v]) => v !== undefined)
-        );
-        await setDoc(doc(db, 'scrub_students', studentId), cleanStu);
-      } catch (e) {
-        console.warn('Firestore unlinkStudentFromAccount sync notice:', e);
-      }
-    }
 
     await recordSystemAuditLog({
       action: 'إلغاء ربط حساب مستخدم من سجل طالب',
@@ -4537,27 +4478,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Sync financial link requests and saved studio designs from Firestore when user logs in
   useEffect(() => {
     if (!auth.currentUser) return;
-    getDocs(collection(db, 'financial_link_requests'))
-      .then((snap) => {
-        const list: FinancialLinkRequest[] = [];
-        snap.forEach((d) => list.push(d.data() as FinancialLinkRequest));
-        if (list.length > 0) {
-          list.sort((a, b) => b.requestedAt.localeCompare(a.requestedAt));
-          setFinancialLinkRequests((prev) => {
-            const mergedMap = new Map<string, FinancialLinkRequest>();
-            prev.forEach((r) => mergedMap.set(r.id, r));
-            list.forEach((r) => mergedMap.set(r.id, r));
-            return Array.from(mergedMap.values()).sort((a, b) =>
-              b.requestedAt.localeCompare(a.requestedAt)
-            );
-          });
-        }
-      })
-      .catch(() => {
-        // Ignore offline/permission read fallback
-      });
+    const uid=auth.currentUser.uid;
+    const records=collection(db,'financial_link_requests');
+    const off=onSnapshot(canManageFinances?records:query(records,where('userId','==',uid)),snap=>{
+      if(auth.currentUser?.uid!==uid||snap.metadata.fromCache)return;
+      setFinancialLinkRequests(snap.docs.map(d=>({...d.data(),id:d.id} as FinancialLinkRequest))
+        .sort((a,b)=>String(b.requestedAt).localeCompare(String(a.requestedAt))));
+    },()=>setFinancialLinkRequests([]));
 
-    getDocs(collection(db, 'saved_designs'))
+    getDocs(query(collection(db,'saved_designs'),where('userId','==',auth.currentUser.uid)))
       .then((snap) => {
         const uid = auth.currentUser?.uid;
         if (!uid) return;
@@ -4578,13 +4507,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       })
       .catch(() => {});
-  }, [firebaseUser?.uid]);
+    return off;
+  }, [firebaseUser?.uid,canManageFinances]);
 
   // =========================================================================
   // REQUIREMENT 3: STUDENT FINANCIAL RECORD LINKING ("العثور على سجلي المالي")
   // =========================================================================
   const submitFinancialLinkRequest = async (params: {
     targetScrubStudentId: string;
+    searchName:string;
     phone?: string;
     institutionalStudentId?: string;
     note?: string;
@@ -4598,7 +4529,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     // Check if user is already linked to an active student record
-    const existingLink = scrubStudents.find(
+    const existingLink = visibleRoster.find(
       (s) =>
         s.status === 'active' &&
         s.isLinkedToAccount &&
@@ -4611,23 +4542,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
     }
 
-    const targetStu = scrubStudents.find(
-      (s) => s.id === params.targetScrubStudentId && s.status === 'active'
-    );
-    if (!targetStu) {
-      return {
-        success: false,
-        message: 'السجل المالي المختار غير موجود في القائمة المعتمدة.',
-      };
-    }
-
-    if (targetStu.isLinkedToAccount && targetStu.linkedUserId !== uid) {
-      return {
-        success: false,
-        message:
-          'هذا السجل المالي مرتبط بالفعل بحساب طالب آخر موثق ولا يمكن المطالبة به.',
-      };
-    }
+    const matches=await lookupRoster(params.searchName).catch(()=>[]);
+    const targetStu=matches.find(s=>s.id===params.targetScrubStudentId);
+    if(!targetStu)return {success:false,message:'تعذّر التحقق من الاسم في السجل الرسمي. أعد البحث.'};
 
     // Prevent duplicate pending requests from the same user
     const existingPending = financialLinkRequests.find(
@@ -4657,8 +4574,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       requestedAt: nowIso,
     };
 
-    const updated = [newReq, ...financialLinkRequests];
-    setFinancialLinkRequests(updated);
+    if(!auth.currentUser)return {success:false,message:'انتهت الجلسة.'};
 
     if (auth.currentUser) {
       try {
@@ -4667,10 +4583,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         await setDoc(doc(db, 'financial_link_requests', newReq.id), cleanReq);
       } catch (e) {
-        console.warn('Firestore financial_link_requests create notice:', e);
+        return {success:false,message:'تعذّر حفظ طلب الربط. حاول مرة أخرى.'};
       }
     }
 
+    setFinancialLinkRequests(prev=>[newReq,...prev.filter(r=>r.id!==newReq.id)]);
     await sendAppNotification({
       title: 'طلب جديد لربط سجل مالي بحساب طالب',
       message: `قدّم الطالب "${currentUser.fullName}" طلباً لربط حسابه بالسجل رقم (#${targetStu.studentNumber}) "${targetStu.fullName}". يرجى المراجعة والاعتماد من لوحة الإدارة.`,
@@ -4688,7 +4605,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const approveFinancialLinkRequest = async (
     requestId: string
   ): Promise<{ success: boolean; message: string }> => {
-    if (!canManageFinances && !isAdmin && !isModerator) {
+    if (!canManageFinances || !myPermissions.manage_students) {
       return {
         success: false,
         message: 'غير مصرح لك بالموافقة على طلبات ربط السجلات المالية.',
@@ -4755,7 +4672,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     requestId: string,
     reason?: string
   ): Promise<{ success: boolean; message: string }> => {
-    if (!canManageFinances && !isAdmin && !isModerator) {
+    if (!canManageFinances || !myPermissions.manage_students) {
       return {
         success: false,
         message: 'غير مصرح لك برفض طلبات ربط السجلات المالية.',
@@ -5157,6 +5074,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     studentName: string;
     submittedRawName: string;
     identityConfirmed: boolean;
+    requestAnalysis?: boolean;
     eventTarget?: PaymentEventTarget;
     amountIQD: number;
     transactionReference?: string;
@@ -5285,9 +5203,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cleanRef ||
         `SQI-${String(student.studentNumber).padStart(3, '0')}-${Date.now().toString().slice(-5)}`;
 
-      const prevPaid = student.verifiedPaidIQD;
-      const prevRemaining = student.remainingBalanceIQD;
-
+      const {paid:prevPaid,due:prevRemaining}=balance(student,sub.eventTarget,eventConfig.officialGradFeeIQD);
+      let result:ReturnType<typeof balance>;
       const newVerifiedPayment: StudentPayment = {
         id: paymentId,
         studentId: student.id,
@@ -5323,20 +5240,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updatedAt: nowIso,
       };
 
-      const updatedPaymentsList = [newVerifiedPayment, ...studentPayments];
-      const recalculatedStudent = recalculateStudentFinancials(
-        {
-          ...student,
-          lastPaymentDate: payDate,
-          updatedAt: nowIso,
-        },
-        updatedPaymentsList
-      );
-
-      const updatedStudentsList = scrubStudents.map((s) =>
-        s.id === student.id ? recalculatedStudent : s
-      );
-
       const updatedSub: PaymentReceiptSubmission = {
         ...sub,
         studentId: student.id,
@@ -5352,35 +5255,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updatedAt: nowIso,
       };
 
-      const updatedSubsList = receiptSubmissions.map((item) =>
-        item.id === sub.id ? updatedSub : item
-      );
-
-      setStudentPayments(updatedPaymentsList);
-      setScrubStudents(updatedStudentsList);
-      setReceiptSubmissions(updatedSubsList);
-      saveLocalReceiptSubmissions(updatedSubsList);
-      syncLinkedGraduateBalance(recalculatedStudent);
-
       try {
-        const cleanPay = Object.fromEntries(
-          Object.entries(newVerifiedPayment).filter(([_, v]) => v !== undefined)
-        );
-        const cleanStu = Object.fromEntries(
-          Object.entries(recalculatedStudent).filter(([_, v]) => v !== undefined)
-        );
-        const cleanSub = Object.fromEntries(
-          Object.entries(updatedSub).filter(([_, v]) => v !== undefined)
-        );
-        await setDoc(doc(db, 'student_payments', newVerifiedPayment.id), cleanPay);
-        await setDoc(doc(db, 'scrub_students', recalculatedStudent.id), cleanStu, {
-          merge: true,
-        });
-        await setDoc(doc(db, 'payment_receipt_submissions', updatedSub.id), cleanSub, {
-          merge: true,
-        });
-      } catch (e) {
-        console.warn('[approveSuperQiReceipt] Firestore sync notice:', e);
+
+        const saved=await approveOnce(db,updatedSub,newVerifiedPayment,eventConfig.officialGradFeeIQD);
+        result=balance(saved.student,sub.eventTarget,eventConfig.officialGradFeeIQD);
+        setStudentPayments(prev=>[saved.payment,...prev.filter(p=>p.id!==saved.payment.id)]);
+        setScrubStudents(prev=>prev.map(s=>s.id===student.id?saved.student:s));
+        setReceiptSubmissions(prev=>prev.map(r=>r.id===sub.id?updatedSub:r));
+        syncLinkedGraduateBalance(saved.student);
+      } catch {
+        return {success:false,message:'لم يُعتمد الوصل. راجع السجل المرتبط والرصيد والتكرار والاتصال.'};
       }
 
       await recordSystemAuditLog({
@@ -5389,14 +5273,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         actorUid: firebaseUser?.uid,
         actorEmail: firebaseUser?.email || '',
         actorRole: isSuperAdmin ? 'super_admin' : 'moderator',
-        details: `اعتمد المشرف «${actorDisplayName}» وصل دفع SuperQi للطالب «${student.fullName}» (ت: ${student.studentNumber}) بمبلغ (${sub.amountIQD.toLocaleString('en-US')} د.ع) برقم مرجع (${receiptNumber}). المبلغ المدفوع قبل الاعتماد: (${prevPaid.toLocaleString('en-US')} د.ع) -> بعد الاعتماد: (${recalculatedStudent.verifiedPaidIQD.toLocaleString('en-US')} د.ع) | المتبقي قبل: (${prevRemaining.toLocaleString('en-US')} د.ع) -> المتبقي بعد: (${recalculatedStudent.remainingBalanceIQD.toLocaleString('en-US')} د.ع).`,
+        details: `اعتمد المشرف «${actorDisplayName}» وصل دفع SuperQi للطالب «${student.fullName}» (ت: ${student.studentNumber}) بمبلغ (${sub.amountIQD.toLocaleString('en-US')} د.ع) برقم مرجع (${receiptNumber}). المبلغ المدفوع قبل الاعتماد: (${prevPaid.toLocaleString('en-US')} د.ع) -> بعد الاعتماد: (${result.paid.toLocaleString('en-US')} د.ع) | المتبقي قبل: (${prevRemaining.toLocaleString('en-US')} د.ع) -> المتبقي بعد: (${result.due.toLocaleString('en-US')} د.ع).`,
         entityType: 'student_payment',
       });
       setAuditLogs(LocalStorageManager.getAuditLogs());
 
       return {
         success: true,
-        message: `تم اعتماد دفعة الطالب «${student.fullName}» بمبلغ ${sub.amountIQD.toLocaleString('en-US')} د.ع بنجاح! أصبح إجمالي المدفوع (${recalculatedStudent.verifiedPaidIQD.toLocaleString('en-US')} د.ع) والمتبقي (${recalculatedStudent.remainingBalanceIQD.toLocaleString('en-US')} د.ع).`,
+        message: `تم اعتماد دفعة الطالب «${student.fullName}» بمبلغ ${sub.amountIQD.toLocaleString('en-US')} د.ع بنجاح! أصبح إجمالي المدفوع (${result.paid.toLocaleString('en-US')} د.ع) والمتبقي (${result.due.toLocaleString('en-US')} د.ع).`,
       };
     } finally {
       inFlightReceiptApprovalRef.current.delete(sub.id);
@@ -5439,22 +5323,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updatedAt: nowIso,
     };
 
-    const updatedList = receiptSubmissions.map((item) =>
-      item.id === sub.id ? updatedSub : item
-    );
-    setReceiptSubmissions(updatedList);
-    saveLocalReceiptSubmissions(updatedList);
-
     try {
-      const cleanSub = Object.fromEntries(
-        Object.entries(updatedSub).filter(([_, v]) => v !== undefined)
-      );
-      await setDoc(doc(db, 'payment_receipt_submissions', updatedSub.id), cleanSub, {
-        merge: true,
+      const ref=doc(db,'payment_receipt_submissions',sub.id);
+      await runTransaction(db,async tx=>{
+        const prior=await tx.get(ref);
+        if(prior.data()?.status!=='pending_review')throw Error('changed');
+        tx.update(ref,{status:'rejected',reviewedByUid:updatedSub.reviewedByUid,reviewedByName:actorDisplayName,reviewedAt:nowIso,rejectionReason:cleanReason,updatedAt:nowIso});
       });
-    } catch (e) {
-      console.warn('[rejectSuperQiReceipt] Firestore notice:', e);
-    }
+      setReceiptSubmissions(prev=>prev.map(r=>r.id===sub.id?updatedSub:r));
+    } catch {return {success:false,message:'تعذّر تأكيد الرفض، حدّث السجل وحاول مجدداً.'}}
 
     await recordSystemAuditLog({
       action: 'رفض طلب وصل دفع SuperQi',
@@ -5492,6 +5369,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { success: false, message: 'لم يتم العثور على الوصل المطلوب.' };
     }
 
+    if(!sub.analysisConsent) return {success:false,message:'الطالب لم يوافق على إرسال الصورة للتحليل الخارجي. راجع الوصل يدوياً.'};
     const vaultLoaded = await loadAuthorizedReceiptBlobUrl({
       vaultReceiptId: sub.vaultReceiptId,
       submissionId: sub.id,
@@ -5933,7 +5811,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Real-time listeners for announcements, telegram_subscriptions, and notification_logs
   useEffect(() => {
     const unsubAnn = onSnapshot(
-      collection(db, 'announcements'),
+      isModerator?collection(db,'announcements'):query(collection(db,'announcements'),where('status','==','published'),where('audienceType','in',firebaseUser?['general','students']:['general'])),
       (snap) => {
         if (snap.empty) return;
         const remoteAnns = snap.docs.map((d) =>
@@ -5958,7 +5836,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let unsubSubs = () => {};
     let unsubLogs = () => {};
 
-    if (auth.currentUser) {
+    if (auth.currentUser && isSuperAdmin) {
       unsubSubs = onSnapshot(
         collection(db, 'telegram_subscriptions'),
         (snap) => {
@@ -6405,16 +6283,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         canManageFinances,
         canManageContent,
         eventConfig,
-        graduates,
-        payments,
+        graduates: canManageFinances?graduates:graduates.filter(g=>firebaseUser && g.id===firebaseUser.uid),
+        payments: canManageFinances?payments:payments.filter(p=>firebaseUser && p.graduateId===firebaseUser.uid),
         announcements,
         media,
-        auditLogs,
+        auditLogs: isSuperAdmin?auditLogs:[],
         activeReceipt,
         openReceipt,
         closeReceipt,
-        scrubStudents,
-        studentPayments,
+        scrubStudents: visibleRoster,
+        studentPayments: canManageFinances ? studentPayments : linked && linked.uid===firebaseUser?.uid ? linked.payments : [],
         importOfficial46List,
         reconciliation46Report,
         runReconcile46SubmittedNames,
@@ -6488,7 +6366,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         approveMedia,
         rejectMedia,
         submitGraduateMedia,
-        financialLinkRequests,
+        financialLinkRequests: canManageFinances?financialLinkRequests:financialLinkRequests.filter(r=>firebaseUser && r.userId===firebaseUser.uid),
         submitFinancialLinkRequest,
         approveFinancialLinkRequest,
         rejectFinancialLinkRequest,

@@ -1,3 +1,4 @@
+import {authorize} from '../../src/server/access';
 /**
  * Netlify Serverless Function for Telegram Bot Webhook & Dispatch
  * Allows the Nursing Graduation 2027 platform to run Telegram Bot Webhooks,
@@ -446,6 +447,14 @@ export const handler = async (event: any) => {
     body = event.body ? JSON.parse(event.body) : {};
   } catch {
     body = {};
+  }
+
+  if(path.endsWith('/webhook')||path.endsWith('/telegram-webhook')){
+    if(!expectedSecret)return {statusCode:503,body:'{}'};
+  }else{
+    const actor=await authorize(event.headers?.authorization||event.headers?.Authorization,path.endsWith('/create-link-token')?'user':'owner');
+    if(!actor)return {statusCode:403,body:'{}'};
+    body={...body,...actor};
   }
 
   // POST /api/telegram/create-link-token

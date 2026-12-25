@@ -400,8 +400,7 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
     searchQuery,
   ]);
 
-  const handleExportFinancialReport = () => {
-    const periodLabel =
+  const currentPeriodLabel =
       dateFilter === 'today'
         ? 'اليوم'
         : dateFilter === 'yesterday'
@@ -414,8 +413,13 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
         ? `${customStartDate || 'البداية'} إلى ${customEndDate || 'اليوم'}`
         : 'جميع الفترات';
 
+  const periodMetrics = {
+    uniqueStudentsPaidCount: new Set(filteredPayments.map(p => p.studentId)).size,
+    totalAmountAddedInPeriod: filteredPayments.reduce((total,p) => total + p.amountIQD, 0)
+  };
+  const handleExportFinancialReport = () => {
     const xlsContent = exportFinancialActivityReportExcelXLS({
-      periodLabel,
+      periodLabel: currentPeriodLabel,
       filteredPayments,
       filteredAuditLogs,
     });
@@ -993,13 +997,17 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
                       paymentId: p.id,
                       studentId: p.studentId,
                       studentName: p.studentName,
-                      partyName:
+                      eventTarget: p.eventTarget || 'scrub_night',
+                        previousPaidIQD: Math.max(0, p.newPaidIQD - p.amountIQD),
+                        paymentStatusArabic: p.remainingAfterIQD === 0 ? 'مكتمل' : 'جزئي',
+                        paymentMethodArabic: ({cash:'نقدي',bank_transfer:'تحويل',superqi:'سوبر كي',zaincash:'زين كاش'})[p.paymentMethod],
+                        partyNameArabic:
                         p.eventTarget === 'official_grad'
                           ? 'الحفلة الرسمية'
                           : 'حفلة السكراب',
                       addedAmountIQD: p.amountIQD,
-                      totalPaidIQD: p.newPaidIQD,
-                      remainingAmountIQD: p.remainingAfterIQD,
+                      newTotalPaidIQD: p.newPaidIQD,
+                      remainingBalanceIQD: p.remainingAfterIQD,
                       paymentDate: `${p.date} ${p.time || ''}`.trim(),
                       recordedBy: p.recordedBy || 'اللجنة المالية',
                     }));
@@ -1020,13 +1028,9 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
                     try {
                       const res = await sendFinancialReportViaTelegram({
                         periodLabel: currentPeriodLabel,
-                        dateFrom:
-                          customStartDate ||
-                          (sourcePays[sourcePays.length - 1]?.date ?? ''),
-                        dateTo: customEndDate || (sourcePays[0]?.date ?? ''),
                         reportMode: reportTelegramMode,
-                        selectedItems: items,
-                        targetSupervisorSubscriptionIds: targetIds,
+                        items,
+                        targetSupervisorIds: targetIds,
                       });
                       setActionBanner({
                         type: res.success ? 'success' : 'error',
@@ -1073,13 +1077,17 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
                         paymentId: p.id,
                         studentId: p.studentId,
                         studentName: p.studentName,
-                        partyName:
+                        eventTarget: p.eventTarget || 'scrub_night',
+                        previousPaidIQD: Math.max(0, p.newPaidIQD - p.amountIQD),
+                        paymentStatusArabic: p.remainingAfterIQD === 0 ? 'مكتمل' : 'جزئي',
+                        paymentMethodArabic: ({cash:'نقدي',bank_transfer:'تحويل',superqi:'سوبر كي',zaincash:'زين كاش'})[p.paymentMethod],
+                        partyNameArabic:
                           p.eventTarget === 'official_grad'
                             ? 'الحفلة الرسمية'
                             : 'حفلة السكراب',
                         addedAmountIQD: p.amountIQD,
-                        totalPaidIQD: p.newPaidIQD,
-                        remainingAmountIQD: p.remainingAfterIQD,
+                        newTotalPaidIQD: p.newPaidIQD,
+                        remainingBalanceIQD: p.remainingAfterIQD,
                         paymentDate: `${p.date} ${p.time || ''}`.trim(),
                         recordedBy: p.recordedBy || 'اللجنة المالية',
                       })),
@@ -1236,7 +1244,7 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
           ) : (
             (() => {
               const matchedStudents = scrubStudents
-                .filter((s) => !s.isArchived)
+                .filter((s) => s.status === 'active')
                 .filter((s) =>
                   !finSearchStudent.trim()
                     ? true
@@ -1538,7 +1546,7 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
                 rows={5}
                 value={bulkRawText}
                 onChange={(e) => setBulkRawText(e.target.value)}
-                placeholder={`مثال:\nمحمد باقر حسن — 10000\nعلي أكبر حسين عبيد — 5000\nمريم صباح — 2000`}
+                placeholder="الاسم الثلاثي — المبلغ"
                 className="w-full p-3 rounded-xl border border-slate-300 bg-[#FFFFFF] text-[#172033] placeholder:text-[#737B8C] font-bold leading-relaxed"
               />
             </div>
@@ -1612,9 +1620,9 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
                 manualRows: bulkManualRows,
                 existingStudents: scrubStudents,
                 existingPayments: studentPayments,
-                eventTarget: bulkPartyTarget,
-                paymentMethod: bulkPayMethod,
-                paymentDate: bulkPayDate,
+                defaultEventTarget: bulkPartyTarget,
+                defaultPaymentMethod: bulkPayMethod,
+                defaultPaymentDate: bulkPayDate,
               });
               setBulkPreviewRows(parsed);
             }}
@@ -1641,7 +1649,7 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {bulkPreviewRows.map((row, idx) => (
-                      <tr key={row.rowId} className="hover:bg-slate-50">
+                      <tr key={row.rowIndex} className="hover:bg-slate-50">
                         <td className="p-2.5 text-center">
                           <input
                             type="checkbox"
@@ -1660,7 +1668,7 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
                         <td className="p-2.5 font-bold text-slate-800">{row.inputName}</td>
                         <td className="p-2.5">
                           <select
-                            value={row.matchedStudentId || ''}
+                            value={row.matchedStudent?.id || ''}
                             onChange={(e) => {
                               const st = scrubStudents.find(
                                 (s) => s.id === e.target.value
@@ -1668,19 +1676,19 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
                               setBulkPreviewRows((prev) =>
                                 prev.map((r, i) => {
                                   if (i !== idx) return r;
-                                  const prevPaid = st ? st.verifiedPaidIQD || 0 : 0;
-                                  const totalFee = st ? st.totalFeeIQD || 35000 : 35000;
-                                  const newTot = prevPaid + r.addedAmountIQD;
+                                  const prevPaid = st ? r.eventTarget === 'official_grad' ? getOfficialGradPaidAmountForStudent(st,studentPayments) : st.verifiedPaidIQD : 0;
+                                  const totalFee = r.eventTarget === 'official_grad' ? st?.officialTotalFeeIQD ?? 50000 : st?.totalFeeIQD ?? 35000;
+                                  const newTot = prevPaid + r.amountIQD;
                                   return {
                                     ...r,
-                                    matchedStudentId: st?.id,
-                                    matchedStudentName: st?.fullName,
-                                    matchStatus: st ? 'matched' : 'unmatched',
+                                    matchedStudent: st,
+
+                                    matchStatus: !st ? 'not_found' : newTot > totalFee ? 'exceeds_fee' : 'matched',
                                     previousPaidIQD: prevPaid,
                                     newTotalPaidIQD: newTot,
-                                    remainingAmountIQD: Math.max(0, totalFee - newTot),
-                                    exceedsRequiredFee: newTot > totalFee,
-                                    selected: Boolean(st && r.addedAmountIQD > 0),
+                                    remainingBalanceIQD: Math.max(0, totalFee - newTot),
+
+                                    selected: Boolean(st && r.amountIQD > 0),
                                   };
                                 })
                               );
@@ -1689,7 +1697,7 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
                           >
                             <option value="">-- اختر طالباً يدوياً للمطابقة --</option>
                             {scrubStudents
-                              .filter((s) => !s.isArchived)
+                              .filter((s) => s.status === 'active')
                               .map((s) => (
                                 <option key={s.id} value={s.id}>
                                   #{s.studentNumber} — {s.fullName}
@@ -1702,9 +1710,9 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
                             <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-black">
                               مطابق
                             </span>
-                          ) : row.matchStatus === 'duplicate_in_batch' ? (
+                          ) : row.matchStatus === 'exceeds_fee' ? (
                             <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-black">
-                              مكرر في الدفعة
+                              يتجاوز المتبقي
                             </span>
                           ) : (
                             <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-900 text-[10px] font-black">
@@ -1716,7 +1724,7 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
                           <input
                             type="number"
                             step={500}
-                            value={row.addedAmountIQD}
+                            value={row.amountIQD}
                             onChange={(e) => {
                               const amt = Math.max(0, Number(e.target.value) || 0);
                               setBulkPreviewRows((prev) =>
@@ -1725,10 +1733,11 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
                                   const newTot = r.previousPaidIQD + amt;
                                   return {
                                     ...r,
-                                    addedAmountIQD: amt,
+                                    amountIQD: amt,
                                     newTotalPaidIQD: newTot,
-                                    remainingAmountIQD: Math.max(0, r.totalFeeIQD - newTot),
-                                    exceedsRequiredFee: newTot > r.totalFeeIQD,
+                                    remainingBalanceIQD: Math.max(0, (r.eventTarget === 'official_grad' ? r.matchedStudent?.officialTotalFeeIQD ?? 50000 : r.matchedStudent?.totalFeeIQD ?? 35000) - newTot),
+                                    matchStatus: !r.matchedStudent ? 'not_found' : newTot > (r.eventTarget === 'official_grad' ? r.matchedStudent?.officialTotalFeeIQD ?? 50000 : r.matchedStudent?.totalFeeIQD ?? 35000) ? 'exceeds_fee' : amt > 0 ? 'matched' : 'invalid_amount',
+                                    selected: !!r.matchedStudent && amt > 0 && newTot <= (r.eventTarget === 'official_grad' ? r.matchedStudent?.officialTotalFeeIQD ?? 50000 : r.matchedStudent?.totalFeeIQD ?? 35000),
                                   };
                                 })
                               );
@@ -1743,25 +1752,8 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
                           {row.newTotalPaidIQD.toLocaleString('en-US')} د.ع
                         </td>
                         <td className="p-2.5 text-center font-black text-amber-800">
-                          {row.remainingAmountIQD.toLocaleString('en-US')} د.ع
-                          {row.exceedsRequiredFee && (
-                            <label className="block text-[10px] text-rose-700 mt-1 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={Boolean(row.adminConfirmedExceed)}
-                                onChange={(e) => {
-                                  const c = e.target.checked;
-                                  setBulkPreviewRows((prev) =>
-                                    prev.map((r, i) =>
-                                      i === idx ? { ...r, adminConfirmedExceed: c } : r
-                                    )
-                                  );
-                                }}
-                                className="mr-1"
-                              />
-                              تأكيد التجاوز
-                            </label>
-                          )}
+                          {row.remainingBalanceIQD.toLocaleString('en-US')} د.ع
+                          {row.matchStatus === 'exceeds_fee' && <strong>المبلغ يتجاوز المتبقي</strong>}
                         </td>
                       </tr>
                     ))}
@@ -1775,10 +1767,7 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
                 onClick={async () => {
                   setIsExecutingBulkPay(true);
                   try {
-                    const res = await executeBatchPaymentAdditions({
-                      rows: bulkPreviewRows,
-                      batchIdempotencyKey: `bulk-pay-${Date.now()}`,
-                    });
+                    const res = await executeBatchPaymentAdditions(bulkPreviewRows.filter(row => row.matchStatus === 'matched'));
                     setActionBanner({
                       type: res.success ? 'success' : 'error',
                       text: res.message,
@@ -1829,7 +1818,7 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
               <div className="text-xl font-black text-amber-700 mt-1">
                 {
                   scrubStudents.filter(
-                    (s) => !s.isArchived && (s.needsReview || s.matchStatus === 'needs_review')
+                    (s) => s.status === 'active' && (s.needsReview || s.matchStatus === 'needs_review')
                   ).length
                 }{' '}
                 سجل
@@ -1854,7 +1843,7 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {scrubStudents
                     .filter(
-                      (s) => !s.isArchived && (s.needsReview || s.matchStatus === 'needs_review')
+                      (s) => s.status === 'active' && (s.needsReview || s.matchStatus === 'needs_review')
                     )
                     .map((s) => (
                       <tr key={s.id}>
@@ -1862,7 +1851,7 @@ export const SupervisorFinancialActivityCenter: React.FC = () => {
                           #{s.studentNumber} — {s.fullName}
                         </td>
                         <td className="p-2.5 text-center text-amber-800 font-bold">
-                          {s.reviewReason || 'يحتاج تأكيد مطابقة السجل'}
+                          {s.reviewNote || 'يحتاج تأكيد مطابقة السجل'}
                         </td>
                         <td className="p-2.5 text-center font-black text-emerald-700">
                           {s.verifiedPaidIQD.toLocaleString('en-US')} د.ع

@@ -1,3 +1,5 @@
+import {platformCache as localStorage} from '../platform/cache';
+import {platformFetch} from '../services/api';
 import {
   collection,
   doc,
@@ -540,7 +542,7 @@ export async function syncPublishedAnnouncementsToBotServer(
 ): Promise<void> {
   try {
     const published = announcements.filter((a) => (a.status || 'published') === 'published');
-    await fetch('/api/telegram/sync-announcements', {
+    await platformFetch('/api/telegram/sync-announcements', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ announcements: published }),
@@ -636,7 +638,7 @@ export async function syncAutoTelegramSubscribersFromServer(params: {
 }): Promise<TelegramSubscriptionRecord[]> {
   const { existingSubscriptions } = params;
   try {
-    const res = await fetch('/api/telegram/subscribers');
+    const res = await platformFetch('/api/telegram/subscribers');
     if (!res.ok) return existingSubscriptions;
     const data = await res.json();
     if (!data?.ok || !Array.isArray(data.subscribers)) {
@@ -868,7 +870,7 @@ export async function generateTelegramLinkCode(params: {
   let deepLinkUrl: string | undefined;
 
   try {
-    const res = await fetch('/api/telegram/create-link-token', {
+    const res = await platformFetch('/api/telegram/create-link-token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1233,7 +1235,7 @@ export async function fetchTelegramBotServerStatus(): Promise<{
   messageArabic: string;
 }> {
   try {
-    const res = await fetch('/api/telegram/status');
+    const res = await platformFetch('/api/telegram/status');
     if (!res.ok) {
       return {
         configured: false,
@@ -1387,7 +1389,7 @@ export async function dispatchTelegramNotification(params: {
 
   if (chatIds.length > 0) {
     try {
-      const response = await fetch('/api/telegram/send', {
+      const response = await platformFetch('/api/telegram/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1551,7 +1553,7 @@ export async function retryFailedTelegramNotification(params: {
   let errorDetails = '';
 
   try {
-    const response = await fetch('/api/telegram/send', {
+    const response = await platformFetch('/api/telegram/send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1832,7 +1834,7 @@ export async function createTelegramSupervisorInviteByUsername(params: {
   let inviteLink = `https://t.me/Rawan2005_bot?start=${inviteToken}`;
 
   try {
-    const res = await fetch('/api/telegram/supervisor-invite', {
+    const res = await platformFetch('/api/telegram/supervisor-invite', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2148,7 +2150,7 @@ export async function sendFinancialOperationsReportToSupervisors(params: {
   let failedCount = 0;
 
   try {
-    const response = await fetch('/api/telegram/send-financial-report', {
+    const response = await platformFetch('/api/telegram/send-financial-report', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

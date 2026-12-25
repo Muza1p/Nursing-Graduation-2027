@@ -1,3 +1,4 @@
+import {instagramProfile} from '../platform/core';
 import React from 'react';
 import { useApp } from '../context/AppContext';
 import { GraduationCap, Instagram, HeartPulse, ShieldCheck, Mail, Phone } from 'lucide-react';
@@ -38,7 +39,7 @@ export const Footer: React.FC = () => {
 
             <div className="flex items-center gap-3">
               <a
-                href={eventConfig.instagramUrl}
+                href={'https://www.instagram.com/'+instagramProfile(eventConfig.instagramUrl)+'/'}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="w-9 h-9 rounded-lg bg-white/5 hover:bg-[#D6B779]/20 text-[#D6B779] border border-white/10 flex items-center justify-center transition-colors"
@@ -58,7 +59,7 @@ export const Footer: React.FC = () => {
             <h4 className="text-xs font-bold uppercase tracking-wider text-[#D6B779]">
               روابط المنصة
             </h4>
-            <ul className="space-y-2 text-xs text-[#929BAA]">
+            <ul className="space-y-2 text-xs text-[#929BAA]"><li><button onClick={()=>navigateTo('community')}>حسابات المنصة والهايلايت</button></li><li><a dir="ltr" href="https://www.tiktok.com/@nurs10e" target="_blank" rel="noopener noreferrer">TikTok @nurs10e</a></li>
               <li>
                 <button
                   onClick={() => navigateTo('home')}
@@ -111,12 +112,12 @@ export const Footer: React.FC = () => {
               <p className="flex items-center gap-2">
                 <Instagram className="w-3.5 h-3.5 text-[#D6B779]" />
                 <a
-                  href={eventConfig.instagramUrl}
+                  href={'https://www.instagram.com/'+instagramProfile(eventConfig.instagramUrl)+'/'}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="hover:underline text-white/80"
                 >
-                  instagram.com/uofaon.1
+                  @{instagramProfile(eventConfig.instagramUrl)}
                 </a>
               </p>
               <p className="flex items-center gap-2">
@@ -138,12 +139,12 @@ export const Footer: React.FC = () => {
           <p className="text-xs sm:text-sm text-[#D6B779] font-medium tracking-wide">
             تم صنع الموقع بالكامل بواسطة{' '}
             <a
-              href="https://www.instagram.com/mustafaa.hassoun"
+              href="https://www.instagram.com/m8u1.6"
               target="_blank"
               rel="noopener noreferrer"
               className="font-bold text-[#21D4C2] hover:text-white hover:underline transition-colors inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/5 border border-white/10"
             >
-              <span>مصطفى علي حسون</span>
+              <span>مصطفى علي حسون <bdi>@m8u1.6</bdi></span>
               <Instagram className="w-3.5 h-3.5 text-[#D6B779]" />
             </a>
           </p>
@@ -157,7 +158,7 @@ export const Footer: React.FC = () => {
           <div className="flex items-center gap-4 text-[11px]">
             <span className="flex items-center gap-1 text-[#21D4C2]">
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span>نظام مشفر وآمن</span>
+              <span>منصة طلابية مستقلة</span>
             </span>
             <span>•</span>
             <button onClick={() => navigateTo('login')} className="hover:text-white transition-colors">

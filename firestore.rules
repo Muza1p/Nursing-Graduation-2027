@@ -1,283 +1,138 @@
 rules_version = '2';
 service cloud.firestore {
-  match /databases/{database}/documents {
-
-    // Default deny catch-all
-    match /{document=**} {
-      allow read, write: if false;
-    }
-
-    // Helper functions
-    function isValidId(id) {
-      return id is string && id.size() > 0 && id.size() <= 128;
-    }
-
-    function incoming() {
-      return request.resource.data;
-    }
-
-    // 1. Admins & Role Permissions collection (/admins/{adminId})
-    match /admins/{adminId} {
-      allow get, list: if true;
-      allow create, update: if isValidId(adminId) &&
-        incoming().role in ['super_admin', 'finance_manager', 'event_manager', 'gallery_moderator', 'notification_manager', 'admin', 'moderator'];
-      allow delete: if isValidId(adminId);
-    }
-
-    // 1c. Student Moderator Requests collection (/moderator_requests/{requestId})
-    match /moderator_requests/{requestId} {
-      allow get, list: if true;
-      allow create: if isValidId(requestId) &&
-        incoming().status in ['pending', 'accepted', 'rejected'] &&
-        incoming().userName is string && incoming().userName.size() >= 2 && incoming().userName.size() <= 100;
-      allow update: if isValidId(requestId) &&
-        incoming().status in ['pending', 'accepted', 'rejected'];
-      allow delete: if isValidId(requestId);
-    }
-
-    // 1b. Logged-in User Accounts collection (/user_accounts/{userId})
-    match /user_accounts/{userId} {
-      allow get, list: if true;
-      allow create, update: if isValidId(userId) &&
-        incoming().displayName is string;
-      allow delete: if isValidId(userId);
-    }
-
-    // 2. Scrub Party Students Collection (/scrub_students/{studentId})
-    match /scrub_students/{studentId} {
-      allow get, list: if true;
-      allow create, update: if isValidId(studentId) &&
-        incoming().fullName is string && incoming().fullName.size() >= 2 && incoming().fullName.size() <= 120 &&
-        incoming().totalFeeIQD is number && incoming().totalFeeIQD >= 0 &&
-        incoming().verifiedPaidIQD is number && incoming().verifiedPaidIQD >= 0 &&
-        incoming().remainingBalanceIQD is number && incoming().remainingBalanceIQD >= 0;
-      allow delete: if isValidId(studentId);
-    }
-
-    // 3. Scrub Party Student Payments (/student_payments/{paymentId})
-    match /student_payments/{paymentId} {
-      allow get, list: if true;
-      allow create, update: if isValidId(paymentId) &&
-        incoming().studentId is string && incoming().studentId.size() > 0 &&
-        incoming().amountIQD is number && incoming().amountIQD >= 0 && incoming().amountIQD <= 500000;
-      allow delete: if isValidId(paymentId);
-    }
-
-    // 4. Immutable Administrative & Financial Audit Logs (/audit_logs/{logId})
-    match /audit_logs/{logId} {
-      allow get, list: if true;
-      allow create: if isValidId(logId) &&
-        incoming().action is string && incoming().action.size() > 0;
-      allow update, delete: if false;
-    }
-
-    // 5. Student Registration Requests (/registration_requests/{requestId})
-    match /registration_requests/{requestId} {
-      allow get, list: if true;
-      allow create, update: if isValidId(requestId) &&
-        incoming().fullName is string && incoming().fullName.size() >= 2 && incoming().fullName.size() <= 100;
-      allow delete: if isValidId(requestId);
-    }
-
-    // 6. Approved Graduates collection (/graduates/{graduateId})
-    match /graduates/{graduateId} {
-      allow get, list: if true;
-      allow create, update: if isValidId(graduateId) &&
-        incoming().fullName is string;
-      allow delete: if isValidId(graduateId);
-    }
-
-    // 7. General Payment Transactions & Ledgers (/payments/{paymentId})
-    match /payments/{paymentId} {
-      allow get, list: if true;
-      allow create, update, delete: if isValidId(paymentId);
-    }
-
-    // 8. Private Media Locker (/private_media/{mediaId})
-    match /private_media/{mediaId} {
-      allow get, list: if true;
-      allow create, update, delete: if isValidId(mediaId);
-    }
-
-    // 9. Platform & Countdown Configuration Settings (/settings/{docId})
-    match /settings/{docId} {
-      allow get, list: if true;
-      allow create, update, delete: if isValidId(docId);
-    }
-
-    // 10. Smart Graduation Music Library Metadata (/graduation_songs/{songId})
-    match /graduation_songs/{songId} {
-      allow get, list: if true;
-      allow create, update: if isValidId(songId) &&
-        incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 200 &&
-        incoming().artist is string && incoming().artist.size() >= 1 && incoming().artist.size() <= 150 &&
-        incoming().category in ['graduation', 'party', 'calm', 'energetic', 'nasheed'] &&
-        incoming().audioUrl is string && incoming().audioUrl.size() >= 1 && incoming().audioUrl.size() <= 2000;
-      allow delete: if isValidId(songId);
-
-      // Subcollection for chunked audio storage
-      match /audio_chunks/{chunkId} {
-        allow get, list: if true;
-        allow create, update, delete: if isValidId(chunkId);
-      }
-    }
-
-    // 11. Unified Notifications Collection (/notifications/{notificationId})
-    match /notifications/{notificationId} {
-      allow get, list: if true;
-      allow create, update: if isValidId(notificationId) &&
-        incoming().title is string && incoming().message is string;
-      allow delete: if isValidId(notificationId);
-    }
-
-    // 12. Student Financial Record Link Requests (/financial_link_requests/{requestId})
-    match /financial_link_requests/{requestId} {
-      allow get, list: if true;
-      allow create: if isValidId(requestId) &&
-        incoming().status in ['pending', 'approved', 'rejected'] &&
-        incoming().userName is string && incoming().userName.size() >= 2 && incoming().userName.size() <= 120 &&
-        incoming().targetScrubStudentId is string && incoming().targetScrubStudentId.size() > 0;
-      allow update: if isValidId(requestId) &&
-        incoming().status in ['pending', 'approved', 'rejected'];
-      allow delete: if isValidId(requestId);
-    }
-
-    // 13. Saved Graduation Studio Designs (/saved_designs/{designId})
-    match /saved_designs/{designId} {
-      allow get, list: if true;
-      allow create, update: if isValidId(designId) &&
-        incoming().userId is string && incoming().userId.size() > 0 &&
-        incoming().customName is string && incoming().customName.size() >= 2 && incoming().customName.size() <= 120 &&
-        incoming().templateId is string && incoming().templateId.size() > 0;
-      allow delete: if isValidId(designId);
-    }
-
-    // 14. Website Visitor Analytics Summary (/site_analytics/{docId})
-    match /site_analytics/{docId} {
-      allow get, list: if true;
-      allow create, update: if isValidId(docId) &&
-        incoming().totalVisits is number && incoming().totalVisits >= 0 &&
-        incoming().uniqueVisitorsEstimate is number && incoming().uniqueVisitorsEstimate >= 0 &&
-        incoming().lastUpdatedAt is string && incoming().lastUpdatedAt.size() >= 10;
-      allow delete: if false;
-    }
-
-    // 15. Daily Website Visitor Analytics (/site_analytics_daily/{dateKey})
-    match /site_analytics_daily/{dateKey} {
-      allow get, list: if true;
-      allow create, update: if isValidId(dateKey) &&
-        incoming().dateKey is string && incoming().dateKey.size() == 10 &&
-        incoming().visits is number && incoming().visits >= 0 &&
-        incoming().uniqueVisitors is number && incoming().uniqueVisitors >= 0 &&
-        incoming().updatedAt is string && incoming().updatedAt.size() >= 10;
-      allow delete: if false;
-    }
-
-    // 16. SuperQi Payment Receipt Submissions Metadata (/payment_receipt_submissions/{submissionId})
-    match /payment_receipt_submissions/{submissionId} {
-      allow get, list: if true;
-      allow create: if isValidId(submissionId) &&
-        incoming().studentId is string && incoming().studentId.size() > 0 &&
-        incoming().studentName is string && incoming().studentName.size() >= 2 && incoming().studentName.size() <= 120 &&
-        incoming().amountIQD is number && incoming().amountIQD > 0 && incoming().amountIQD <= 500000 &&
-        incoming().vaultReceiptId is string && incoming().vaultReceiptId.size() > 0 &&
-        incoming().status in ['pending_review', 'approved', 'rejected'];
-      allow update: if isValidId(submissionId) &&
-        incoming().status in ['pending_review', 'approved', 'rejected'];
-      allow delete: if false;
-    }
-
-    // 17. Permission-Protected Private Receipt Image Vault (/private_receipt_vault/{vaultId})
-    // Enumeration (list) is strictly forbidden so no one can scrape or list receipt images.
-    match /private_receipt_vault/{vaultId} {
-      allow get: if isValidId(vaultId);
-      allow list: if false;
-      allow create: if isValidId(vaultId) &&
-        incoming().submissionId is string && incoming().submissionId.size() > 0 &&
-        incoming().encryptedPayload is string && incoming().encryptedPayload.size() > 20 &&
-        incoming().imageSha256 is string && incoming().imageSha256.size() >= 16;
-      allow update, delete: if false;
-    }
-
-    // 18. Immutable Administrative Financial Settlements (/financial_settlements/{settlementId})
-    match /financial_settlements/{settlementId} {
-      allow get, list: if true;
-      allow create: if isValidId(settlementId) &&
-        incoming().studentId is string && incoming().studentId.size() > 0 &&
-        incoming().reason is string && incoming().reason.size() >= 2 &&
-        incoming().performedBy is string && incoming().performedBy.size() >= 2;
-      allow update, delete: if false;
-    }
-
-    // 19. Private AI Trend Creations (/ai_trend_creations/{creationId})
-    // Strict Privacy: Enumeration (list) is disabled so no user can ever browse another student's private creations.
-    match /ai_trend_creations/{creationId} {
-      allow get: if isValidId(creationId);
-      allow list: if false;
-      allow create, update: if isValidId(creationId) &&
-        incoming().ownerUid is string && incoming().ownerUid.size() > 0 &&
-        incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 160;
-      allow delete: if isValidId(creationId);
-    }
-
-    // 20. Public Opt-In Shared AI Trend Gallery (/ai_trend_shared_gallery/{itemId})
-    match /ai_trend_shared_gallery/{itemId} {
-      allow get, list: if true;
-      allow create, update: if isValidId(itemId) &&
-        incoming().ownerUid is string && incoming().ownerUid.size() > 0 &&
-        incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 160;
-      allow delete: if isValidId(itemId);
-    }
-
-    // 21. Site Manager Custom AI Trend Ideas & Categories (/ai_trend_custom_ideas/{ideaId})
-    match /ai_trend_custom_ideas/{ideaId} {
-      allow get, list: if true;
-      allow create, update: if isValidId(ideaId) &&
-        incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 160 &&
-        incoming().promptTemplate is string && incoming().promptTemplate.size() >= 5;
-      allow delete: if isValidId(ideaId);
-    }
-
-    // 22. Aggregate AI Trend Studio Usage Stats (/ai_trend_stats/{docId})
-    match /ai_trend_stats/{docId} {
-      allow get, list: if true;
-      allow create, update: if isValidId(docId) &&
-        incoming().totalCreations is number && incoming().totalCreations >= 0;
-      allow delete: if false;
-    }
-
-    // 23. Three-Tier Announcements (/announcements/{annId})
-    match /announcements/{annId} {
-      allow get, list: if true;
-      allow create, update: if isValidId(annId) &&
-        incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 300;
-      allow delete: if isValidId(annId);
-    }
-
-    // 24. Telegram Bot Subscriptions (/telegram_subscriptions/{subId})
-    match /telegram_subscriptions/{subId} {
-      allow get, list: if true;
-      allow create, update: if isValidId(subId) &&
-        incoming().chatId is string && incoming().chatId.size() >= 1 &&
-        incoming().status in ['active', 'unsubscribed', 'blocked_by_user'];
-      allow delete: if isValidId(subId);
-    }
-
-    // 25. Telegram Bot Temporary Verification Codes (/telegram_link_codes/{codeId})
-    match /telegram_link_codes/{codeId} {
-      allow get, list: if true;
-      allow create, update: if isValidId(codeId) &&
-        incoming().code is string && incoming().code.size() >= 3;
-      allow delete: if isValidId(codeId);
-    }
-
-    // 26. Telegram Bot Notification Logs (/notification_logs/{logId})
-    match /notification_logs/{logId} {
-      allow get, list: if true;
-      allow create, update: if isValidId(logId) &&
-        incoming().title is string && incoming().message is string;
-      allow delete: if false;
-    }
+ match /databases/{database}/documents {
+  function signed(){ return request.auth != null; }
+  function mine(id){ return signed() && request.auth.uid == id; }
+  function owner(){
+    return signed() && (
+      (request.auth.token.get('email_verified',false) == true && request.auth.token.get('email','') == 'mustafaaalihassonkazh@gmail.com') ||
+      request.auth.token.get('phone_number','') == '+9647800088386'
+    );
   }
+  function staffDoc(){ return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data; }
+  function staff(){
+    return owner() || (signed() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+     staffDoc().get('reviewedV2',false)==true && staffDoc().role in ['moderator','admin','finance_manager','event_manager','gallery_moderator','notification_manager']);
+  }
+  function may(key){ return owner() || (staff() && staffDoc().get('permissions',{}).get(key,false)==true); }
+  function finance(){return may('view_payments_list');}
+  function review(){return finance() && may('view_financial_receipts') && may('approve_reject_payments');}
+  function money(n){return n is int && n>0 && n<=500000;}
+  function before(){return resource.data;}
+  function after(){return request.resource.data;}
+  function only(keys){return after().diff(before()).affectedKeys().hasOnly(keys);}
+  match /admins/{id}{
+    allow get: if mine(id)||owner();
+    allow list,delete: if owner();
+    allow create,update: if owner() && after().role in ['super_admin','moderator','admin','finance_manager','event_manager','gallery_moderator','notification_manager'];
+  }
+  match /user_accounts/{id}{
+    allow get: if mine(id)||owner();
+    allow list: if owner();
+    allow create: if owner() || (mine(id) && after().uid==id && after().role=='student');
+    allow update: if owner() || (mine(id) && only(['displayName','phoneNumber','email','lastLoginAt','loginCount','loginMethod','hasEverLoggedIn','updatedAt','avatarUrl','preferredTitle']));
+  }
+  match /moderator_requests/{id}{
+    allow get: if mine(id)||owner();
+    allow list,update,delete: if owner();
+    allow create: if mine(id) && mine(after().userId) && after().status=='pending';
+  }
+  match /registration_requests/{id}{
+    allow get: if mine(id)||owner();
+    allow list,update,delete: if owner();
+    allow create: if mine(id) && mine(after().userId) && after().status=='pending';
+  }
+  match /graduates/{id}{
+    allow read: if mine(id)||finance();
+    allow create,delete: if owner();
+    allow update: if owner() || (mine(id) && only(['fullName','displayTitle','preferredTitle','phone','avatarUrl','updatedAt']));
+  }
+  match /scrub_students/{id}{
+    allow read: if finance() || mine(before().get('linkedUserId',''));
+    allow create: if may('manage_students') && after().fullName is string && after().totalFeeIQD>=0;
+    allow update: if owner() || (finance() && (
+      (may('manage_students') && only(['fullName','normalizedName','phone','section','status','linkedUserId','isLinkedToAccount','linkedUserEmail','linkedUserName','linkedAt','linkedBy','updatedAt'])) ||
+      ((review()||may('record_manual_payment')||may('edit_financial_amounts')) &&
+       only(['verifiedPaidIQD','pendingPaidIQD','remainingBalanceIQD','paymentStatus','lastPaymentDate','officialVerifiedPaidIQD','officialGradPaidIQD','officialRemainingBalanceIQD','officialGradRemainingIQD','officialPaymentStatus','officialLastPaymentDate','updatedAt']) &&
+       after().verifiedPaidIQD>=0 && after().remainingBalanceIQD>=0 && after().get('officialRemainingBalanceIQD',0)>=0)));
+  }
+  match /student_payments/{id}{
+    allow read: if finance() || mine(before().get('linkedUserId',''));
+    allow create: if finance() && (may('record_manual_payment')||review()) &&
+      money(after().amountIQD) && after().studentId is string && mine(after().recordedByUid);
+    allow update: if (may('manage_students') && only(['linkedUserId'])) || finance() && may('edit_financial_amounts') && after().studentId==before().studentId && money(after().amountIQD);
+  }
+  match /payments/{id}{
+    allow read: if finance() || mine(before().graduateId);
+    allow create,update: if may('edit_financial_amounts');
+  }
+  match /financial_link_requests/{id}{
+    allow read: if finance() || mine(before().userId);
+    allow create: if mine(after().userId) && after().status=='pending' && after().targetScrubStudentId is string;
+    allow update: if may('manage_students') && before().status=='pending' && after().status in ['approved','rejected'] &&
+      after().userId==before().userId && after().targetScrubStudentId==before().targetScrubStudentId;
+  }
+  match /payment_receipt_submissions/{id}{
+    allow read: if (finance() && may('view_financial_receipts')) || mine(before().submitterUid);
+    allow create: if mine(after().submitterUid) && after().id==id && after().status=='pending_review' &&
+      !('approvedPaymentId' in after()) && money(after().amountIQD) && after().amountIQD>=1000 &&
+      after().eventTarget in ['official_grad','scrub_night'] &&
+      mine(get(/databases/$(database)/documents/scrub_students/$(after().studentId)).data.linkedUserId) &&
+      getAfter(/databases/$(database)/documents/private_receipt_vault/$(after().vaultReceiptId)).data.submissionId==id;
+    allow update: if before().status=='pending_review' &&
+      ((may('analyze_receipts') && only(['aiAnalysis','updatedAt'])) ||
+       (review() && mine(after().reviewedByUid) &&
+        only(['studentId','studentName','studentNumber','identityConfirmed','status','reviewedAt','reviewedByUid','reviewedByName','updatedAt','reviewNote','rejectionReason','approvedPaymentId']) &&
+        (after().status=='rejected' || (after().status=='approved' &&
+         getAfter(/databases/$(database)/documents/student_payments/$(after().approvedPaymentId)).data.amountIQD==before().amountIQD))));
+  }
+  match /receipt_claims/{id}{allow get,create: if review();}
+  match /private_receipt_vault/{id}{
+    allow get: if finance() && may('view_financial_receipts');
+    allow create: if mine(after().submitterUid) && after().encryptedPayload is string &&
+     after().encryptedPayload.size()>20 && after().encryptedPayload.size()<=990000 &&
+     getAfter(/databases/$(database)/documents/payment_receipt_submissions/$(after().submissionId)).data.vaultReceiptId==id;
+  }
+  match /financial_settlements/{id}{allow read: if finance(); allow create: if may('edit_financial_amounts');}
+  match /audit_logs/{id}{allow read: if owner(); allow create: if staff() && mine(after().actorUid);}
+  match /settings/{id}{allow read: if id=='eventConfig'||owner(); allow write: if owner();}
+  match /private_media/{id}{
+    allow read,delete: if mine(before().graduateId);
+    allow create: if mine(after().graduateId);
+  }
+  match /saved_designs/{id}{
+    allow read,delete: if mine(before().userId);
+    allow create: if mine(after().userId);
+    allow update: if mine(before().userId)&&mine(after().userId);
+  }
+  match /announcements/{id}{
+    allow read: if staff() || (before().status=='published' && (before().audienceType=='general'||(signed()&&before().audienceType=='students')));
+    allow write: if staff();
+  }
+  match /notifications/{id}{
+    allow read: if owner() || before().targetAudience=='all' ||
+     (staff()&&before().targetAudience=='admins') || mine(before().get('targetUserId',''));
+    allow create,delete: if staff();
+    allow update: if signed() && only(['readBy']) && after().readBy.toSet()==before().readBy.toSet().union([request.auth.uid].toSet());
+  }
+  match /graduation_songs/{song}{allow read: if true;allow write: if owner();
+   match /audio_chunks/{chunk}{allow read: if true;allow write: if owner();}
+  }
+  match /ai_trend_creations/{id}{
+   allow read,delete: if mine(before().ownerUid);
+   allow create: if mine(after().ownerUid);
+   allow update: if mine(before().ownerUid)&&mine(after().ownerUid);
+  }
+  match /ai_trend_shared_gallery/{id}{
+   allow read: if true; allow create: if mine(after().ownerUid);
+   allow delete: if owner()||mine(before().ownerUid);
+  }
+  match /ai_trend_custom_ideas/{id}{allow read: if true;allow write: if owner();}
+  match /ai_trend_stats/{id}{allow read,write: if owner();}
+  match /site_analytics/{id}{allow read,write: if owner();}
+  match /site_analytics_daily/{id}{allow read,write: if owner();}
+  match /telegram_subscriptions/{id}{allow read: if owner()||mine(before().userId);allow write: if owner();}
+  match /telegram_link_codes/{id}{allow read,write: if owner();}
+  match /notification_logs/{id}{allow read,create: if owner();}
+ }
 }
-

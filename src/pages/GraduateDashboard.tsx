@@ -1,3 +1,4 @@
+import {lookupRoster,type DirectoryEntry} from '../services/rosterClient';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import {
@@ -17,7 +18,7 @@ import { CardGeneratorModal } from '../components/CardGeneratorModal';
 import { MediaUploadZone, UploadResult } from '../components/MediaUploadZone';
 import { GraduationStudio } from '../components/GraduationStudio';
 import {
-  normalizeArabicName,
+
   getInstallmentsBreakdownForStudent,
 } from '../services/studentManagement';
 import {
@@ -106,7 +107,7 @@ export const GraduateDashboard: React.FC = () => {
   // Financial Record Linking ("العثور على سجلي المالي") state
   const [recordSearchQuery, setRecordSearchQuery] = useState('');
   const [selectedCandidateRecord, setSelectedCandidateRecord] =
-    useState<ScrubStudent | null>(null);
+    useState<DirectoryEntry | null>(null);
   const [linkPhoneInput, setLinkPhoneInput] = useState(
     currentUser?.phone || ''
   );
@@ -248,8 +249,7 @@ export const GraduateDashboard: React.FC = () => {
       (s) =>
         s.status === 'active' &&
         s.isLinkedToAccount &&
-        (s.linkedUserId === currentUid ||
-          s.id === currentUser.linkedScrubStudentId)
+        s.linkedUserId === currentUid
     );
   }, [scrubStudents, currentUser, currentUid]);
 
@@ -270,21 +270,19 @@ export const GraduateDashboard: React.FC = () => {
 
   const latestLinkRequest = myLinkRequests[0] || null;
 
-  // Search unlinked/all active ScrubStudent records for "العثور على سجلي المالي"
-  const matchingRosterCandidates = useMemo(() => {
-    const q = normalizeArabicName(recordSearchQuery);
-    if (!q || q.length < 2) return [];
-    return scrubStudents
-      .filter((s) => {
-        if (s.status !== 'active') return false;
-        const normName = s.normalizedName || normalizeArabicName(s.fullName);
-        return (
-          normName.includes(q) ||
-          String(s.studentNumber) === recordSearchQuery.trim()
-        );
-      })
-      .slice(0, 12);
-  }, [scrubStudents, recordSearchQuery]);
+  const [matchingRosterCandidates,showResults]=useState<DirectoryEntry[]>([]);
+  const [directoryNote,showNote]=useState('');
+  useEffect(()=>{
+    showResults([]); setSelectedCandidateRecord(null);
+    const q=recordSearchQuery.trim();
+    if(q.split(/\s+/).length<2){showNote('اكتب الاسم الأول واسم الأب.');return}
+    const stop=new AbortController();
+    showNote('جارٍ التحقق من الاسم…');
+    const timer=setTimeout(()=>lookupRoster(q,stop.signal).then(rows=>{
+      if(!stop.signal.aborted){showResults(rows);showNote('')}
+    }).catch(()=>{if(!stop.signal.aborted)showNote('تعذّر الاتصال بدليل الدفعة. حاول مرة ثانية.')}),400);
+    return ()=>{clearTimeout(timer);stop.abort()};
+  },[recordSearchQuery,currentUid]);
 
   // Load private media for this graduate only
   useEffect(() => {
@@ -387,7 +385,7 @@ export const GraduateDashboard: React.FC = () => {
     setIsSubmittingLink(true);
     setLinkFeedback(null);
     const res = await submitFinancialLinkRequest({
-      targetScrubStudentId: selectedCandidateRecord.id,
+      targetScrubStudentId: selectedCandidateRecord.id,searchName:recordSearchQuery,
       phone: linkPhoneInput,
       note: linkNoteInput,
     });
@@ -504,6 +502,12 @@ export const GraduateDashboard: React.FC = () => {
 
   return (
     <div className="py-6 sm:py-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 text-right">
+      <div className="panel"><h2>مساحة الخريج</h2>
+      <div className="actions">
+      <button className="primary" onClick={()=>navigateTo('payments')}>دفعاتي ووصولاتي</button>
+      <button className="quiet" onClick={()=>setActiveTab('find_record')}>ربط السجل</button>
+      <button className="quiet" onClick={()=>navigateTo('graduation_studio')}>بطاقتي</button>
+      <button className="quiet" onClick={()=>setActiveTab('settings')}>تعديل حسابي</button></div></div>
       {/* 1 & 2. Personal Profile Header + Avatar + Triple Name + Personalized Greeting */}
       <div className="rounded-3xl bg-gradient-to-br from-[#101B2C] via-[#122438] to-[#0A0D12] border border-[#35D6C2]/30 p-5 sm:p-8 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 shadow-2xl clinical-grid-bg relative overflow-hidden">
         <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 w-full lg:w-auto">
@@ -1344,7 +1348,7 @@ export const GraduateDashboard: React.FC = () => {
               {/* Search Input */}
               <div className="space-y-3">
                 <label className="text-xs font-extrabold text-slate-200 block">
-                  ابحث عن اسمك الثلاثي أو رقم التسلسل في القائمة الرسمية:
+                  ابحث عن اسمك الثلاثي في القائمة الرسمية
                 </label>
                 <div className="relative">
                   <Search className="w-4 h-4 text-[#35D6C5] absolute right-4 top-1/2 -translate-y-1/2" />
@@ -1366,14 +1370,11 @@ export const GraduateDashboard: React.FC = () => {
                   </div>
                   {matchingRosterCandidates.length === 0 ? (
                     <div className="p-6 rounded-2xl bg-[#0A0D12] border border-white/10 text-center text-xs text-slate-400">
-                      لم يتم العثور على اسم مطابق. جرب كتابة الاسم الأول واسم الأب بدون همزات.
+                      {directoryNote||'لم يتم العثور على اسم مطابق. جرب كتابة الاسم الأول واسم الأب بدون همزات.'}
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {matchingRosterCandidates.map((stu) => {
-                        const isAlreadyClaimed =
-                          stu.isLinkedToAccount &&
-                          stu.linkedUserId !== currentUid;
                         const isSelected =
                           selectedCandidateRecord?.id === stu.id;
                         return (
@@ -1401,12 +1402,6 @@ export const GraduateDashboard: React.FC = () => {
                               </h4>
                             </div>
 
-                            {isAlreadyClaimed ? (
-                              <span className="px-2.5 py-1 rounded-xl bg-red-500/15 text-red-300 border border-red-500/30 text-[10px] font-bold shrink-0 flex items-center gap-1">
-                                <Lock className="w-3 h-3" />
-                                <span>مرتبط بحساب آخر</span>
-                              </span>
-                            ) : (
                               <button
                                 type="button"
                                 onClick={() => setSelectedCandidateRecord(stu)}
@@ -1418,7 +1413,6 @@ export const GraduateDashboard: React.FC = () => {
                               >
                                 {isSelected ? 'تم الاختيار ✓' : 'اختيار للربط'}
                               </button>
-                            )}
                           </div>
                         );
                       })}

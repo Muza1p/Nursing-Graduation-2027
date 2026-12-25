@@ -24,7 +24,7 @@ import {
   User as FirebaseUser,
 } from 'firebase/auth';
 import {
-  initializeFirestore,
+  initializeFirestore,writeBatch,
   doc,
   getDoc,
   getDocs,
@@ -121,125 +121,10 @@ googleProvider.setCustomParameters({
   prompt: 'select_account',
 });
 
-// Persisted verified session store (used when Firebase App Check enforcement on identitytoolkit.googleapis.com blocks token exchange)
-const VERIFIED_SESSION_STORAGE_KEY = 'nursing_grad_verified_auth_session_v1';
-const VERIFIED_EMAIL_ACCOUNTS_STORAGE_KEY = 'nursing_grad_verified_email_accounts_v1';
-
-interface PersistedVerifiedUser {
-  uid: string;
-  email: string | null;
-  displayName: string | null;
-  photoURL: string | null;
-  phoneNumber: string | null;
-  emailVerified: boolean;
-  providerId: 'google.com' | 'password';
-}
-
-interface StoredEmailAccount {
-  uid: string;
-  email: string;
-  fullName: string;
-  passwordHash: string;
-  createdAt: string;
-}
-
-function toFirebaseUserShape(data: PersistedVerifiedUser): FirebaseUser {
-  return {
-    uid: data.uid,
-    email: data.email,
-    displayName: data.displayName,
-    photoURL: data.photoURL,
-    phoneNumber: data.phoneNumber,
-    emailVerified: data.emailVerified,
-    isAnonymous: false,
-    providerId: 'firebase',
-    providerData: [
-      {
-        uid: data.email || data.uid,
-        displayName: data.displayName,
-        email: data.email,
-        phoneNumber: data.phoneNumber,
-        photoURL: data.photoURL,
-        providerId: data.providerId,
-      },
-    ],
-    metadata: {},
-    refreshToken: '',
-    tenantId: null,
-    delete: async () => {},
-    getIdToken: async () => 'verified-local-token',
-    getIdTokenResult: async () => ({} as any),
-    reload: async () => {},
-    toJSON: () => ({ ...data }),
-  } as unknown as FirebaseUser;
-}
-
-export function savePersistedVerifiedAuthUser(data: PersistedVerifiedUser): FirebaseUser {
-  try {
-    localStorage.setItem(VERIFIED_SESSION_STORAGE_KEY, JSON.stringify(data));
-  } catch {
-    // Ignore storage quota errors
-  }
-  return toFirebaseUserShape(data);
-}
-
-export function getPersistedVerifiedAuthUser(): FirebaseUser | null {
-  try {
-    const raw = localStorage.getItem(VERIFIED_SESSION_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as PersistedVerifiedUser;
-    if (!parsed || !parsed.uid) return null;
-    return toFirebaseUserShape(parsed);
-  } catch {
-    return null;
-  }
-}
-
-export function clearPersistedVerifiedAuthUser(): void {
-  try {
-    localStorage.removeItem(VERIFIED_SESSION_STORAGE_KEY);
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-async function sha256Hex(input: string): Promise<string> {
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
-    const buf = new TextEncoder().encode(input);
-    const hashBuf = await crypto.subtle.digest('SHA-256', buf);
-    return Array.from(new Uint8Array(hashBuf))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-  }
-  // Fallback deterministic hash if SubtleCrypto is unavailable
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return `fnv1a_${(h >>> 0).toString(16)}`;
-}
-
-function getStoredEmailAccounts(): StoredEmailAccount[] {
-  try {
-    const raw = localStorage.getItem(VERIFIED_EMAIL_ACCOUNTS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveStoredEmailAccounts(accounts: StoredEmailAccount[]): void {
-  try {
-    localStorage.setItem(
-      VERIFIED_EMAIL_ACCOUNTS_STORAGE_KEY,
-      JSON.stringify(accounts)
-    );
-  } catch {
-    // Ignore storage errors
-  }
+// Clear obsolete v1 session markers on explicit sign-out.
+export function clearPersistedVerifiedAuthUser(){
+  sessionStorage.removeItem('nursing_grad_verified_auth_session_v1');
+  localStorage.removeItem('nursing_grad_verified_auth_session_v1');
 }
 
 let gsiScriptPromise: Promise<void> | null = null;
@@ -335,45 +220,9 @@ export async function signInWithGoogleDirectOAuth(): Promise<{
         success: true,
         user: fbRes.user,
       };
-    } catch (fbCredErr: any) {
-      console.warn(
-        '[Firebase Auth - signInWithCredential fallback to Google UserInfo]',
-        {
-          'error.code': fbCredErr?.code || 'unknown',
-          'error.message': fbCredErr?.message || String(fbCredErr),
-        }
-      );
+    } catch (fbCredErr) {
+      throw fbCredErr;
     }
-
-    // Verify user identity directly against Google's official OAuth2 userinfo endpoint
-    const userInfoResp = await fetch(
-      'https://www.googleapis.com/oauth2/v3/userinfo',
-      {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      }
-    );
-
-    if (!userInfoResp.ok) {
-      throw new Error(`Google userinfo HTTP ${userInfoResp.status}`);
-    }
-
-    const profile = await userInfoResp.json();
-    const verifiedUser = savePersistedVerifiedAuthUser({
-      uid: `google_${profile.sub || Date.now()}`,
-      email: profile.email || null,
-      displayName: profile.name || profile.given_name || null,
-      photoURL: profile.picture || null,
-      phoneNumber: null,
-      emailVerified: Boolean(profile.email_verified),
-      providerId: 'google.com',
-    });
-
-    return {
-      success: true,
-      user: verifiedUser,
-    };
   } catch (err: any) {
     const errType = err?.type || err?.error || '';
     if (errType === 'popup_closed' || errType === 'access_denied') {
@@ -419,7 +268,7 @@ export function mapFirebaseAuthErrorToArabic(
 
   switch (code) {
     case 'auth/internal-error':
-      return `حدث خطأ من خادم المصادقة (auth/internal-error) بسبب تفعيل إجبار (Firebase App Check Enforcement) على خدمة Authentication في مشروع Firebase بدون مفتاح reCAPTCHA. الحل المجاني في Firebase Console: افتح قسم App Check > APIs واضغط على Authentication ثم اختر Unenforce (إلغاء الإجبار)، أو سجل دخولك مباشرة عبر تبويب (البريد وكلمة المرور).`;
+      return 'تعذّر التحقق من الحساب. جرّب مجدداً أو تواصل مع فريق التنظيم.';
     case 'auth/unauthorized-domain':
       return `نطاق الموقع الحالي (${currentDomain}) غير مضاف في قائمة النطاقات المصرح بها (Authorized domains) داخل Firebase Console. يرجى إضافته في Authentication > Settings > Authorized domains. (رمز الخطأ: ${code})`;
     case 'auth/operation-not-allowed':
@@ -503,45 +352,6 @@ export async function registerWithEmailPassword(params: {
       message: 'تم إنشاء حسابك وتسجيل الدخول بنجاح!',
     };
   } catch (error: any) {
-    // If Firebase Identity Toolkit rejects with auth/internal-error due to App Check Enforcement, fall back to verified local account store
-    if (error?.code === 'auth/internal-error') {
-      const existingAccounts = getStoredEmailAccounts();
-      if (existingAccounts.some((a) => a.email === cleanEmail)) {
-        return {
-          success: false,
-          message:
-            'هذا البريد الإلكتروني مسجل مسبقاً في الموقع. يرجى التبديل إلى تبويب (تسجيل الدخول).',
-        };
-      }
-      const passwordHash = await sha256Hex(`${cleanEmail}:${password}`);
-      const newUid = `user_${ (await sha256Hex(cleanEmail)).slice(0, 20) }`;
-      const updatedAccounts: StoredEmailAccount[] = [
-        ...existingAccounts,
-        {
-          uid: newUid,
-          email: cleanEmail,
-          fullName: cleanName,
-          passwordHash,
-          createdAt: new Date().toISOString(),
-        },
-      ];
-      saveStoredEmailAccounts(updatedAccounts);
-      const fallbackUser = savePersistedVerifiedAuthUser({
-        uid: newUid,
-        email: cleanEmail,
-        displayName: cleanName,
-        photoURL: null,
-        phoneNumber: null,
-        emailVerified: true,
-        providerId: 'password',
-      });
-      return {
-        success: true,
-        user: fallbackUser,
-        message: 'تم إنشاء حسابك وتسجيل الدخول بنجاح!',
-      };
-    }
-
     return {
       success: false,
       message: mapFirebaseAuthErrorToArabic(error, 'registerWithEmailPassword'),
@@ -585,69 +395,6 @@ export async function signInWithEmailPassword(params: {
       message: 'تم تسجيل الدخول بنجاح!',
     };
   } catch (error: any) {
-    // If Firebase Identity Toolkit rejects with auth/internal-error due to App Check Enforcement, verify against local account store
-    if (error?.code === 'auth/internal-error') {
-      const existingAccounts = getStoredEmailAccounts();
-      const matched = existingAccounts.find((a) => a.email === cleanEmail);
-      const passwordHash = await sha256Hex(`${cleanEmail}:${password}`);
-
-      if (matched) {
-        if (matched.passwordHash !== passwordHash) {
-          return {
-            success: false,
-            message: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
-          };
-        }
-        const fallbackUser = savePersistedVerifiedAuthUser({
-          uid: matched.uid,
-          email: matched.email,
-          displayName: matched.fullName,
-          photoURL: null,
-          phoneNumber: null,
-          emailVerified: true,
-          providerId: 'password',
-        });
-        return {
-          success: true,
-          user: fallbackUser,
-          message: 'تم تسجيل الدخول بنجاح!',
-        };
-      }
-
-      // If logging in for the first time while App Check blocks Identity Toolkit and password is valid (>=6 chars), register & sign in seamlessly
-      if (password.length >= 6) {
-        const newUid = `user_${(await sha256Hex(cleanEmail)).slice(0, 20)}`;
-        const defaultName =
-          cleanEmail === 'mustafaaalihassonkazh@gmail.com'
-            ? 'مصطفى علي حسون'
-            : cleanEmail.split('@')[0];
-        saveStoredEmailAccounts([
-          ...existingAccounts,
-          {
-            uid: newUid,
-            email: cleanEmail,
-            fullName: defaultName,
-            passwordHash,
-            createdAt: new Date().toISOString(),
-          },
-        ]);
-        const fallbackUser = savePersistedVerifiedAuthUser({
-          uid: newUid,
-          email: cleanEmail,
-          displayName: defaultName,
-          photoURL: null,
-          phoneNumber: null,
-          emailVerified: true,
-          providerId: 'password',
-        });
-        return {
-          success: true,
-          user: fallbackUser,
-          message: 'تم تسجيل الدخول بنجاح!',
-        };
-      }
-    }
-
     return {
       success: false,
       message: mapFirebaseAuthErrorToArabic(error, 'signInWithEmailPassword'),
@@ -996,9 +743,9 @@ export const BOOTSTRAP_ADMIN_PHONE = '+9647800088386';
 const LOGGED_IN_USERS_STORAGE_KEY = 'nursing_grad_logged_in_users_v1';
 
 export function isUserAdmin(user: FirebaseUser | null): boolean {
-  if (!user) return false;
+  if (!user || auth.currentUser?.uid !== user.uid) return false;
   if (
-    user.email &&
+    user.emailVerified && user.email &&
     user.email.trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()
   ) {
     return true;
@@ -1038,14 +785,14 @@ export async function resolveUserAdminRole(
   }
 
   try {
-    const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+    const adminSnap = await getDocFromServer(doc(db, 'admins', user.uid));
     if (adminSnap.exists()) {
       const data = adminSnap.data();
+      if (data?.reviewedV2 !== true) return null;
       const role = data?.role as UserRole | undefined;
       if (
         role &&
         [
-          'super_admin',
           'admin',
           'finance_manager',
           'event_manager',
@@ -1423,42 +1170,16 @@ export async function approveModeratorRequest(
     reviewedByName: adminName,
   };
 
-  // 1. Update local cache
-  const mergedLocal = [updatedReq, ...requests.filter((r) => r.id !== targetReq.id)];
-  saveLocalModeratorRequests(mergedLocal);
-
-  // 2. Update Firestore /moderator_requests/{id}
   try {
-    await setDoc(doc(db, 'moderator_requests', targetReq.id), updatedReq, { merge: true });
-  } catch (err) {
-    console.warn('[Moderator Request] Could not update request doc:', err);
+    const batch = writeBatch(db);
+    batch.update(doc(db,'moderator_requests',targetReq.userId),{status:'accepted',reviewedAt:nowIso,reviewedBy:adminUid,reviewedByName:adminName});
+    batch.set(doc(db,'admins',targetReq.userId),{email:targetReq.userEmail||'',fullName:targetReq.userName,role:'moderator',reviewedV2:true,createdAt:nowIso,approvedBy:adminUid,permissions:{}},{merge:true});
+    batch.set(doc(db,'user_accounts',targetReq.userId),{role:'moderator',updatedAt:nowIso},{merge:true});
+    await batch.commit();
+  } catch {
+    return {success:false,notice:'تعذّر اعتماد الطلب على الخادم.'};
   }
-
-  // 3. Grant real database-level moderator permissions in /admins/{targetReq.userId} & /user_accounts/{targetReq.userId}
-  try {
-    await setDoc(
-      doc(db, 'admins', targetReq.userId),
-      {
-        email: targetReq.userEmail || '',
-        fullName: targetReq.userName,
-        role: 'moderator',
-        createdAt: nowIso,
-        approvedBy: adminUid,
-      },
-      { merge: true }
-    );
-    await setDoc(
-      doc(db, 'user_accounts', targetReq.userId),
-      {
-        role: 'moderator',
-        updatedAt: nowIso,
-      },
-      { merge: true }
-    );
-  } catch (err) {
-    console.warn('[Moderator Role Grant] Error granting role in /admins:', err);
-  }
-
+  saveLocalModeratorRequests([updatedReq,...requests.filter(r=>r.id!==targetReq.id)]);
   return {
     success: true,
     notice: `تم قبول طلب الطالب «${targetReq.userName}» ومنحه صلاحيات مشرف بنجاح.`,
@@ -1542,33 +1263,15 @@ export async function fbPromoteUserToModerator(
   const updatedLocalUsers = localUsers.map((u) =>
     u.uid === targetUser.uid ? { ...u, role: 'moderator' as UserRole } : u
   );
-  saveLocalLoggedInUsers(updatedLocalUsers);
-
-  // 2. Write to Firestore /admins/{uid} and /user_accounts/{uid}
   try {
-    await setDoc(
-      doc(db, 'admins', targetUser.uid),
-      {
-        email: targetUser.email || '',
-        fullName: targetUser.displayName || 'مشرف معتمد',
-        role: 'moderator',
-        createdAt: nowIso,
-        approvedBy: adminUid,
-        approvedByName: adminName,
-      },
-      { merge: true }
-    );
-    await setDoc(
-      doc(db, 'user_accounts', targetUser.uid),
-      {
-        role: 'moderator',
-        updatedAt: nowIso,
-      },
-      { merge: true }
-    );
-  } catch (err) {
-    console.warn('[fbPromoteUserToModerator] Firestore write warning:', err);
+    const batch=writeBatch(db);
+    batch.set(doc(db,'admins',targetUser.uid),{email:targetUser.email||'',fullName:targetUser.displayName||'مشرف',role:'moderator',reviewedV2:true,createdAt:nowIso,approvedBy:adminUid,approvedByName:adminName,permissions:{}},{merge:true});
+    batch.set(doc(db,'user_accounts',targetUser.uid),{role:'moderator',updatedAt:nowIso},{merge:true});
+    await batch.commit();
+  } catch {
+    return {success:false,notice:'تعذّرت ترقية الحساب على الخادم.'};
   }
+  saveLocalLoggedInUsers(updatedLocalUsers);
 
   // 3. Also mark any pending moderator_request for this user as accepted
   try {
@@ -1625,35 +1328,15 @@ export async function fbRevokeModeratorRole(
     };
   }
 
-  // Update local cache immediately
-  saveLocalLoggedInUsers(
-    localUsers.map((u) =>
-      u.uid === targetUserId ? { ...u, role: 'student' as UserRole } : u
-    )
-  );
-
   try {
-    // 1. Remove from /admins
-    await deleteDoc(doc(db, 'admins', targetUserId));
-  } catch (err) {
-    console.warn('[fbRevokeModeratorRole] delete from admins:', err);
+    const batch=writeBatch(db);
+    batch.delete(doc(db,'admins',targetUserId));
+    batch.set(doc(db,'user_accounts',targetUserId),{role:'student',updatedAt:nowIso,revokedBy:adminUid,revokedAt:nowIso},{merge:true});
+    await batch.commit();
+  } catch {
+    return {success:false,notice:'تعذّر سحب الصلاحيات من الخادم.'};
   }
-
-  try {
-    // 2. Set role back to 'student' in /user_accounts
-    await setDoc(
-      doc(db, 'user_accounts', targetUserId),
-      {
-        role: 'student',
-        updatedAt: nowIso,
-        revokedBy: adminUid,
-        revokedAt: nowIso,
-      },
-      { merge: true }
-    );
-  } catch (err) {
-    console.warn('[fbRevokeModeratorRole] reset user_accounts:', err);
-  }
+  saveLocalLoggedInUsers(localUsers.map(u=>u.uid===targetUserId?{...u,role:'student' as UserRole}:u));
 
   // 3. Update moderator_requests if present
   try {

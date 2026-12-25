@@ -1,3 +1,4 @@
+import {platformFetch} from '../services/api';
 import {
   ScrubStudent,
   StudentPayment,
@@ -124,6 +125,8 @@ export interface AIParsedStudentPreviewRow {
 }
 
 const PERMISSION_LABELS_AR: Record<keyof SupervisorPermissions, string> = {
+  add_payment: 'إضافة دفعة',
+  edit_payment: 'تعديل دفعة',
   view_payments_list: 'مشاهدة قائمة الدفعات والتفاصيل المالية',
   view_financial_receipts: 'مشاهدة الوصولات المالية',
   analyze_receipts: 'تحليل الوصولات الذكي',
@@ -438,7 +441,7 @@ export async function fetchAICenterServerStatus(
   verifyLive: boolean = false
 ): Promise<AICenterServerStatusResponse> {
   const query = verifyLive ? '?ping=true' : '';
-  const res = await fetch(`/api/ai-center/status${query}`);
+  const res = await platformFetch(`/api/ai-center/status${query}`);
   if (!res.ok) {
     throw new Error('تعذر جلب حالة مزودات الذكاء الاصطناعي من الخادم.');
   }
@@ -543,7 +546,7 @@ export async function sendAICenterChatRequest(params: {
     params.userRole === 'super_admin' || params.userRole === 'admin';
   const isModerator = params.userRole === 'supervisor';
 
-  const res = await fetch('/api/ai-center/chat', {
+  const res = await platformFetch('/api/ai-center/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -613,7 +616,7 @@ export async function parseStudentsWithAICenterPreview(params: {
 }> {
   const isSuperAdmin =
     params.userRole === 'super_admin' || params.userRole === 'admin';
-  const res = await fetch('/api/ai-center/parse-students', {
+  const res = await platformFetch('/api/ai-center/parse-students', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -718,7 +721,7 @@ export async function draftAnnouncementWithAICenter(params: {
       ? 'celebratory_grad'
       : 'friendly_iraqi';
 
-  const res = await fetch('/api/ai-center/draft-announcement', {
+  const res = await platformFetch('/api/ai-center/draft-announcement', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -775,7 +778,7 @@ export async function analyzeFinancialsWithAICenter(params: {
   const isSuperAdmin =
     params.userRole === 'super_admin' || params.userRole === 'admin';
 
-  const res = await fetch('/api/ai-center/analyze-financials', {
+  const res = await platformFetch('/api/ai-center/analyze-financials', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({

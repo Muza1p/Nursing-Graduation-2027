@@ -1,3 +1,4 @@
+import {platformFetch} from '../services/api';
 import {
   collection,
   doc,
@@ -1995,7 +1996,7 @@ export async function fetchAiStudioStatus(): Promise<{
   imageModelName: string;
 }> {
   try {
-    const res = await fetch('/api/ai-studio/status');
+    const res = await platformFetch('/api/ai-studio/status');
     if (!res.ok) throw new Error('Status check failed');
     return await res.json();
   } catch {
@@ -2018,7 +2019,7 @@ export async function analyzeStudentPhotoWithAi(params: {
 }): Promise<SmartPhotoAnalysisResult> {
   await incrementStudioStat('photoAnalysesCount', params.selectedCategory);
   try {
-    const res = await fetch('/api/ai-studio/analyze-photo', {
+    const res = await platformFetch('/api/ai-studio/analyze-photo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
@@ -2060,7 +2061,7 @@ export async function suggestCreativeTrendIdeaWithAi(params: {
 }): Promise<CrazyIdeaSuggestion> {
   await incrementStudioStat('ideaSuggestionsCount', params.category);
   try {
-    const res = await fetch('/api/ai-studio/suggest-idea', {
+    const res = await platformFetch('/api/ai-studio/suggest-idea', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
@@ -2125,7 +2126,7 @@ export async function generateTrendImageViaServer(params: {
   message?: string;
 }> {
   try {
-    const res = await fetch('/api/ai-studio/generate-image', {
+    const res = await platformFetch('/api/ai-studio/generate-image', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
